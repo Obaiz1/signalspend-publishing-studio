@@ -1,6 +1,6 @@
 # Data dictionary
 
-PostgreSQL schema created by Alembic migration `0001` (`backend/migrations/versions/`). Generated from the live
+PostgreSQL schema created by Alembic migrations `0001` and `0002` (`backend/migrations/versions/`). Generated from the live
 `information_schema` of the migrated development database on 2026-12-05. All timestamps are `timestamptz` and
 stored in UTC. All primary keys are UUIDs except where noted. Every user-owned table carries `user_id`, and every
 query is scoped by it; composite unique keys `(id, user_id)` let foreign keys enforce same-owner references.
@@ -157,7 +157,21 @@ User-visible timeline: `user_id`, `resource_type` (`schedule`, `project`, `media
 ## worker_heartbeat
 `worker_id` (PK, host + random suffix), `started_at`, `last_seen_at`, `version`, `mode`, `jobs_processed`,
 `stopped_at`. The dashboard shows "Worker online / not responding / not started" from it.
+On serverless hosting the bounded tick reports as `serverless-tick`.
 
 ## sim_remote_videos, sim_upload_sessions (demo mode only)
 The simulated YouTube provider's state, stored in the database so the API and the worker see the same "remote"
 videos across restarts. Text primary keys (`SIM-…`). Never populated in live mode.
+
+## blob_objects (hosted demo only, migration `0002`)
+Media bytes for the hosted demo (`P4_STORAGE_BACKEND=database`), which has no shared disk. Empty in local demo
+mode (files on disk) and refused in live mode (Cloudflare R2). Rows are addressed by the same storage keys as the
+other backends and are reached only through short-lived signed URLs.
+
+| Column | Type | Notes |
+|---|---|---|
+| key | varchar(400) PK | `[staging/]users/{user}/projects/{project}/{asset}/{name}`, validated before every access |
+| content_type | varchar(64) | Signed MIME type |
+| size_bytes | bigint | |
+| data | bytea | `STORAGE EXTERNAL` (stored out of line, uncompressed) so range reads for video previews fetch only the requested bytes |
+| created_at | timestamptz | |

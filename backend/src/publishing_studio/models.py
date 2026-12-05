@@ -19,6 +19,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -339,6 +340,18 @@ class WorkerHeartbeat(Base):
     mode: Mapped[str] = mapped_column(String(8))
     jobs_processed: Mapped[int] = mapped_column(Integer, default=0)
     stopped_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+# ---------------------------------------------------------- demo media for serverless hosting
+class BlobObject(Base):
+    """Bytes of demo media when ``P4_STORAGE_BACKEND=database`` (see ``media.storage.DatabaseStorage``)."""
+
+    __tablename__ = "blob_objects"
+    key: Mapped[str] = mapped_column(String(400), primary_key=True)
+    content_type: Mapped[str] = mapped_column(String(64), server_default="")
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
 
 
 # ---------------------------------------------------------------- simulated provider (demo only)

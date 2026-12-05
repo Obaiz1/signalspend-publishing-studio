@@ -1,6 +1,7 @@
 # Progress log
 
-Branch `feat/project4-video-publishing`, based on `9c5f415`. All work on 2026-12-05. Local commits only, nothing pushed.
+Branch `feat/project4-video-publishing`, based on `9c5f415`. All work on 2026-12-05. The branch is pushed to GitHub (not
+merged). The only change on `main` is the hosted demo's scheduler workflow, which the owner authorised.
 
 | Phase | What was done | Result |
 |---|---|---|
@@ -13,6 +14,7 @@ Branch `feat/project4-video-publishing`, based on `9c5f415`. All work on 2026-12
 | 6. Frontend | Next.js 16.5 studio: dashboard, projects wizard, media library, schedule wizard, calendar, queue, channels, settings, help; dark/light; responsive | `npm run check` and `npm run build` pass |
 | 7. QA | Playwright + axe at 3 sizes, isolation, responsive, keyboard, full journey with the browser closed; worker restart demos; smoke and seed scripts | Bugs found and fixed (below) |
 | 8. Docs and hand-off | This folder, README, deployment checklist, live-verification scripts | Live verification left to the owner |
+| 9. Hosted demo (authorised) | Serverless support: media in PostgreSQL (`blob_objects`, migration `0002`), inline video verification, bounded worker tick behind a secret, client IP from `x-real-ip`, UI notices for the periodic worker; bundle script; new Vercel project + new Neon database; GitHub Actions schedule on `main` | 138 backend tests pass; production smoke 13/13; full publish flow completed on production; GitHub-triggered tick succeeded |
 
 ## Bugs found during QA and fixed
 
@@ -31,5 +33,5 @@ Branch `feat/project4-video-publishing`, based on `9c5f415`. All work on 2026-12
 ## Not done (see LIMITATIONS)
 
 - Live Google/YouTube and R2 verification — **BLOCKED — live integration not verified** (needs the owner's accounts and approval).
-- No deployment.
+- No live-mode deployment. The hosted demo runs in demo mode only.
 - The existing app's Next.js advisory is reported, not fixed (its lock file is off-limits without approval).

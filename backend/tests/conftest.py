@@ -56,7 +56,7 @@ def engine(database_url):
 
 TABLES = ["publish_attempts", "publish_jobs", "activity_events", "schedules", "upload_intents", "media_assets",
           "projects", "oauth_states", "youtube_connections", "sessions", "users", "worker_heartbeat",
-          "sim_remote_videos", "sim_upload_sessions"]
+          "sim_remote_videos", "sim_upload_sessions", "blob_objects"]
 
 
 @pytest.fixture(autouse=True)

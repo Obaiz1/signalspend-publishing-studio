@@ -150,4 +150,12 @@ class RateLimiter:
 
 
 def client_ip(request: Request) -> str:
+    """Client address for rate limits. P4_CLIENT_IP_HEADER is set only behind a platform proxy that overwrites
+    that header with the real client IP (Vercel: x-real-ip); otherwise the socket peer is used."""
+    ctx = getattr(request.app.state, "ctx", None)
+    name = ctx.settings.client_ip_header if ctx is not None else ""
+    if name:
+        value = request.headers.get(name, "").split(",")[0].strip()
+        if value:
+            return value
     return request.client.host if request.client else "unknown"

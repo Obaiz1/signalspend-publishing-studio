@@ -10,9 +10,10 @@ simulator, but has not run against the real service.
 | Google OAuth consent, token exchange, `channels.list` | **BLOCKED — live integration not verified.** Tested with a fake Google (`tests/test_google_adapter.py`, `tests/test_oauth.py`) | Owner creates the OAuth client (DEPLOYMENT §1) and connects a channel in live mode |
 | YouTube resumable upload, processing, privacy/`publishAt` readback, thumbnails | **BLOCKED — live integration not verified.** Tested against the simulator and a fake HTTP server | Owner runs `scripts/verify_live_youtube.py` (private test video, one quota call) |
 | Cloudflare R2 presigned PUT/GET, HEAD, copy, delete, CORS | **BLOCKED — live integration not verified.** Adapter tested offline with botocore's Stubber (`tests/test_r2_storage.py`) | Owner runs `scripts/r2_smoke.py` against a private bucket |
-| Hosting | Nothing deployed | Owner picks a host (DEPLOYMENT) |
+| Hosting (live mode) | No live deployment. A **demo-mode** copy runs on Vercel + Neon (see below); it never contacts Google or R2 | Owner picks a host for live mode (DEPLOYMENT) |
 
-No external upload, paid subscription or deployment was made, because none was authorised.
+No external upload or paid subscription was made. The only deployment is the demo-mode hosted demo, which the
+owner authorised; it uses the free Vercel Hobby and Neon plans.
 
 ## Design limits
 
@@ -39,10 +40,31 @@ No external upload, paid subscription or deployment was made, because none was a
 - **The schedule list reads all of a user's schedules in the requested range** and filters the derived status
   group in Python before counting the limit. Fine for hundreds of schedules per user; a very large account would
   need the group stored as a column and filtered in SQL.
-- **Demo storage is local disk** (`project4/.data/`). It is for demos and tests only.
+- **Demo storage is local disk** (`project4/.data/`), or the database on the hosted demo. Both are for demos and tests only.
 - **Single time source:** schedules depend on the server clock; hosts must run NTP.
 - **Late public releases are held, not published** after `P4_LATE_GRACE_MINUTES` (60). This is intentional, but it
   means a long worker outage needs the user to reschedule.
+
+## Hosted demo (Vercel + Neon)
+
+<https://signalspend-publishing-studio.vercel.app> runs in demo mode on free plans. Its limits come from the
+platform, not the app:
+
+- **No always-on worker.** A GitHub Actions schedule calls the protected worker tick every 15 minutes (plus a daily
+  Vercel cron as a backstop). GitHub runs schedules late or skips them under load, so an upload usually starts
+  15–30 minutes after the chosen time, not on the minute. The UI says so on the composer, dashboard and settings.
+  A public release more than 60 minutes late is held, as everywhere.
+- **Why 15 minutes, not 5:** each tick wakes the database, and Neon's free plan sleeps only after 5 idle minutes and
+  allows 100 compute-hours a month. A 5-minute tick would keep it awake all month (about 186 compute-hours at
+  0.25 CU) and the database would stop mid-month. Every 15 minutes uses roughly a third of that.
+- **GitHub pauses scheduled workflows after 60 days without repository activity.** Re-enable the workflow in the
+  Actions tab (or push any commit) if uploads stop.
+- **Small files only:** Vercel limits a request body to 4.5 MB, so the demo caps videos at 4 MB and photos at 3 MB,
+  with 40 MiB per account and 300 MiB in total (the free database has 1 GB).
+- **Media is stored in PostgreSQL** (`blob_objects`). Fine for a demo of small files; not a design for real use.
+- **Rate limits are per function instance.** Vercel can run several instances, each with its own in-process
+  counters, so the effective limit is higher than configured. Client IPs come from Vercel's `x-real-ip` header.
+- **Cold starts:** the first request after a quiet period takes a few seconds (function start + database wake-up).
 
 ## Front end
 

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 300,
+      "includeFiles": ".backend/src/**",
+      "excludeFiles": "{node_modules/**,.next/**,app/**,components/**,lib/**,public/**}"
+    }
+  },
+  "rewrites": [{ "source": "/api/publishing/v1/:path*", "destination": "/api/index" }],
+  "crons": [{ "path": "/api/publishing/v1/internal/worker-tick", "schedule": "17 4 * * *" }]
+}

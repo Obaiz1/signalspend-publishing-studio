@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Field, Notice, PageHead, Panel, describedBy } from "@/components/ui";
 import { api, ApiError, errorText } from "@/lib/api";
-import { dateTime, timezones } from "@/lib/format";
+import { dateTime, storagePlace, timezones } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { User } from "@/lib/types";
 
@@ -173,7 +173,13 @@ export default function SettingsPage() {
       <Panel title="This server" flat>
         <dl className="dl">
           <dt>Mode</dt>
-          <dd>{meta?.simulated ? "Demo — simulated YouTube, local private storage" : "Live — YouTube Data API, Cloudflare R2"}</dd>
+          <dd>{meta?.simulated ? `Demo — simulated YouTube, media in ${storagePlace(meta)}` : "Live — YouTube Data API, Cloudflare R2"}</dd>
+          <dt>Publishing worker</dt>
+          <dd>
+            {meta?.worker?.schedule === "periodic"
+              ? `Runs about every ${meta.worker.period_minutes} minutes (scheduled), so uploads start a few minutes after the chosen time`
+              : "Always on"}
+          </dd>
           <dt>Real uploads</dt>
           <dd>{meta?.real_uploads_enabled ? "Enabled by the operator" : "Disabled"}</dd>
           <dt>Version</dt>

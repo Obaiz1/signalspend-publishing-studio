@@ -385,6 +385,12 @@ function Wizard() {
                 </select>
               </Field>
             </div>
+            {meta?.worker?.schedule === "periodic" && (
+              <Notice tone="info" title="Timing on this hosted demo">
+                There is no always-on worker here: a scheduler wakes it about every {meta.worker.period_minutes} minutes, and sometimes later. Uploads
+                start a few minutes after the chosen time, not on the minute.
+              </Notice>
+            )}
             {(needFold || fields.fold) && (
               <fieldset className="stack tight" style={fieldsetStyle}>
                 <legend className="field">That time happens twice on this date (the clocks go back). Which one?</legend>

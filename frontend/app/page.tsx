@@ -4,6 +4,7 @@ import { ArrowRight, CalendarClock, FolderKanban, ShieldCheck, Tv, UploadCloud, 
 import Link from "next/link";
 import { Brand, ThemeToggle } from "@/components/shell";
 import { SimBadge } from "@/components/status";
+import { storagePlace } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
 const STEPS = [
@@ -58,7 +59,7 @@ export default function Landing() {
           </div>
           {meta?.simulated && (
             <p className="faint" style={{ marginTop: 16 }}>
-              This server runs in <strong>demo mode</strong>: YouTube is simulated and media stays in local private storage. Nothing is
+              This server runs in <strong>demo mode</strong>: YouTube is simulated and media stays in {storagePlace(meta)}. Nothing is
               uploaded to a real channel.
             </p>
           )}

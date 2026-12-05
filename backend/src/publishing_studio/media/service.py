@@ -76,6 +76,14 @@ def usage_bytes(db: Session, user_id: uuid.UUID | None = None) -> int:
     return int(db.scalar(stmt) or 0)
 
 
+def _storage_label(ctx: AppContext) -> str:
+    if not ctx.settings.is_demo:
+        return "Cloudflare R2 (private)"
+    if ctx.settings.storage_backend == "database":
+        return "Hosted demo database (not Cloudflare R2)"
+    return "Local demo storage (not Cloudflare R2)"
+
+
 def usage_summary(ctx: AppContext, db: Session, user_id: uuid.UUID) -> dict:
     rows = db.execute(
         select(MediaAsset.kind, MediaAsset.state, func.count(),
@@ -102,7 +110,7 @@ def usage_summary(ctx: AppContext, db: Session, user_id: uuid.UUID) -> dict:
             "thumbnail_bytes": ctx.settings.max_thumbnail_bytes,
             "images_per_project": ctx.settings.max_images_per_project,
         },
-        "storage": "Local demo storage (not Cloudflare R2)" if ctx.settings.is_demo else "Cloudflare R2 (private)",
+        "storage": _storage_label(ctx),
     }
 
 
@@ -205,7 +213,11 @@ def complete_upload(ctx: AppContext, db: Session, user_id: uuid.UUID, asset_id: 
         db.commit()
         raise Invalid("The uploaded file size does not match what was declared.", code="size_mismatch")
     asset.size_bytes = info.size
-    if asset.kind == "video":
+    if asset.kind == "video" and ctx.settings.inline_video_verify:
+        # Serverless hosting: there is no always-on worker, so small videos are checked right away.
+        activity.record(db, user_id=user_id, resource_type="media", resource_id=asset.id,
+                        event_type="media.uploaded", at=now, kind="video", bytes=info.size)
+    elif asset.kind == "video":
         asset.state = "verifying"
         db.add(PublishJob(user_id=user_id, asset_id=asset.id, job_type="verify_media", stage="verify",
                           state="queued", run_after=now))

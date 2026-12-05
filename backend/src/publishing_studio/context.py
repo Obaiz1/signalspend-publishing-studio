@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .clock import Clock, SystemClock
 from .config import Settings
 from .db import make_engine, make_session_factory
-from .media.storage import LocalStorage, ObjectStorage, R2Storage
+from .media.storage import DatabaseStorage, LocalStorage, ObjectStorage, R2Storage
 from .security import TokenVault
 from .youtube.google import GoogleYouTube
 from .youtube.provider import YouTubeProvider
@@ -46,7 +46,10 @@ def build_context(
     factory = make_session_factory(engine)
     vault = TokenVault(settings.fernet_keys)
     if storage is None:
-        if settings.is_demo:
+        if settings.is_demo and settings.storage_backend == "database":
+            storage = DatabaseStorage(engine, settings.session_secret, settings.api_origin,
+                                      clock=lambda: clock.now().timestamp())
+        elif settings.is_demo:
             storage = LocalStorage(
                 settings.storage_dir, settings.session_secret, settings.api_origin,
                 clock=lambda: clock.now().timestamp(),

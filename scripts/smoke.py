@@ -72,7 +72,7 @@ def main() -> int:
         sample = Path(__file__).resolve().parent / ".sample-media" / "front.png"
         if sample.exists():
             img = s.upload(project["id"], "image", sample, angle="front")
-            check(img["state"] == "ready", "image upload verified (local demo storage)")
+            check(img["state"] == "ready", "image upload verified (demo storage)")
             prev = s.get(f"/media/{img['id']}/preview")
             check("url" in prev, "signed preview URL issued")
         else:

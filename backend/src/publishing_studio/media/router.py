@@ -20,7 +20,7 @@ from ..deps import Principal, check_csrf, current_user, get_ctx, get_db
 from ..errors import Invalid, NotFound
 from ..models import MediaAsset, Project
 from . import service
-from .storage import LocalStorage
+from .storage import DatabaseStorage, LocalStorage
 
 router = APIRouter(tags=["media"])
 
@@ -195,10 +195,51 @@ def _cors(ctx: AppContext, request: Request) -> dict[str, str]:
     return {}
 
 
-def _local(ctx: AppContext) -> LocalStorage:
-    if not isinstance(ctx.storage, LocalStorage):
+def _local(ctx: AppContext) -> LocalStorage | DatabaseStorage:
+    if not isinstance(ctx.storage, (LocalStorage, DatabaseStorage)):
         raise NotFound()
     return ctx.storage
+
+
+def _byte_range(header: str, size: int) -> tuple[int, int] | None:
+    """Parse a single ``bytes=`` range. Returns (start, end_inclusive), or None if it cannot be satisfied."""
+    unit, _, spec = header.partition("=")
+    if unit.strip().lower() != "bytes" or "," in spec:
+        return None
+    first, _, last = spec.strip().partition("-")
+    try:
+        if first == "":
+            length = int(last)
+            if length <= 0:
+                return None
+            return max(0, size - length), size - 1
+        start = int(first)
+        end = int(last) if last else size - 1
+    except ValueError:
+        return None
+    if start >= size or end < start:
+        return None
+    return start, min(end, size - 1)
+
+
+def _db_blob_response(store: DatabaseStorage, key: str, ctype: str, request: Request, headers: dict) -> Response:
+    info = store.head(key)
+    if info is None:
+        raise NotFound("File")
+    base = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+            **headers}
+    wanted = request.headers.get("range")
+    if wanted:
+        span = _byte_range(wanted, info.size)
+        if span is None:
+            return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{info.size}"})
+        start, end = span
+        body = b"" if request.method == "HEAD" else store.read_range(key, start, end)
+        return Response(body, status_code=206, media_type=ctype, headers={
+            **base, "Content-Range": f"bytes {start}-{end}/{info.size}", "Content-Length": str(end - start + 1)})
+    if request.method == "HEAD":
+        return Response(status_code=200, media_type=ctype, headers={**base, "Content-Length": str(info.size)})
+    return Response(store.read_all(key, info.size), status_code=200, media_type=ctype, headers=base)
 
 
 @router.options("/media/blob/{token}", include_in_schema=False)
@@ -222,6 +263,19 @@ async def blob_put(token: str, request: Request, ctx: AppContext = Depends(get_c
         return JSONResponse({"code": "content_type_mismatch", "message": "Content-Type does not match."},
                             status_code=403, headers=headers)
     limit = int(claims["n"])
+    if isinstance(store, DatabaseStorage):
+        buf = bytearray()
+        try:
+            async for chunk in request.stream():
+                buf += chunk
+                if len(buf) > limit:
+                    return JSONResponse({"code": "too_large", "message": "Body exceeds the signed size."},
+                                        status_code=413, headers=headers)
+        except ClientDisconnect:
+            return JSONResponse({"code": "interrupted", "message": "Upload interrupted."}, status_code=400,
+                                headers=headers)
+        await run_in_threadpool(store.put_bytes, claims["k"], bytes(buf), claims["ct"])
+        return Response(status_code=200, headers={**headers, "ETag": '"db"'})
     path = store.open_file(claims["k"])
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + f".{uuid.uuid4().hex[:8]}.part")
@@ -256,6 +310,9 @@ def blob_get(token: str, request: Request, ctx: AppContext = Depends(get_ctx)):
         claims = store.verify_token(token, "GET")
     except (PermissionError, ValueError, KeyError):
         return JSONResponse({"code": "signature_invalid", "message": "Link is invalid or expired."}, status_code=403)
+    if isinstance(store, DatabaseStorage):
+        return _db_blob_response(store, claims["k"], claims.get("ct") or "application/octet-stream", request,
+                                 _cors(ctx, request))
     path = store.open_file(claims["k"])
     if not path.is_file():
         raise NotFound("File")

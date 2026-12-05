@@ -4,6 +4,8 @@
   with short-lived presigned URLs; bytes never pass through the API or the Next.js server.
 * ``LocalStorage`` — demo only. A private directory plus HMAC-signed, expiring blob URLs served by the
   API's demo blob endpoint. Same contract, so the rest of the system cannot tell the difference.
+* ``DatabaseStorage`` — demo only, for serverless hosting (no shared disk between function instances): the
+  same signed blob URLs, with the bytes kept in a PostgreSQL table. Small files only.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Protocol
 from urllib.parse import quote
+
+from sqlalchemy import text
 
 from ..security import constant_eq, hmac_hex
 
@@ -62,23 +66,14 @@ class ObjectStorage(Protocol):
     def put_bytes(self, key: str, data: bytes, content_type: str) -> None: ...
 
 
-# ---------------------------------------------------------------------------------- local (demo)
-class LocalStorage:
-    kind = "local"
+# ------------------------------------------------------------------ signed blob URLs (demo stores)
+class SignedBlobs:
+    """HMAC-signed, expiring blob URLs served by the API's demo blob endpoint (a stand-in for presigned URLs)."""
 
-    def __init__(self, root: Path, secret: str, base_url: str, clock=time.time):
-        self.root = root
-        self.root.mkdir(parents=True, exist_ok=True)
+    def __init__(self, secret: str, base_url: str, clock=time.time):
         self._secret = secret
         self._base_url = base_url.rstrip("/")
         self._clock = clock
-
-    def _path(self, key: str) -> Path:
-        check_key(key)
-        path = (self.root / key).resolve()
-        if self.root.resolve() not in path.parents:
-            raise ValueError("unsafe storage key")
-        return path
 
     # Signed blob tokens: base64url(json).hmac — a bearer capability like an R2 presigned URL.
     def _sign(self, claims: dict) -> str:
@@ -113,6 +108,23 @@ class LocalStorage:
         exp = self._clock() + expires
         token = self._sign({"k": key, "m": "GET", "e": exp, "ct": content_type or ""})
         return SignedRequest(f"{self._base_url}/api/publishing/v1/media/blob/{quote(token)}", "GET", {}, exp)
+
+
+# ---------------------------------------------------------------------------------- local (demo)
+class LocalStorage(SignedBlobs):
+    kind = "local"
+
+    def __init__(self, root: Path, secret: str, base_url: str, clock=time.time):
+        super().__init__(secret, base_url, clock)
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, key: str) -> Path:
+        check_key(key)
+        path = (self.root / key).resolve()
+        if self.root.resolve() not in path.parents:
+            raise ValueError("unsafe storage key")
+        return path
 
     def write_stream(self, key: str, chunks, max_bytes: int) -> int:
         path = self._path(key)
@@ -172,6 +184,87 @@ class LocalStorage:
 
     def put_bytes(self, key: str, data: bytes, content_type: str) -> None:
         self.write_stream(key, [data], len(data))
+
+
+# ------------------------------------------------------------------------- PostgreSQL (demo, serverless)
+class DatabaseStorage(SignedBlobs):
+    """Demo media in the ``blob_objects`` table, for hosts whose function instances share no disk.
+    Each call uses its own short transaction, like a request to an object store would."""
+
+    kind = "database"
+
+    def __init__(self, engine, secret: str, base_url: str, clock=time.time):
+        super().__init__(secret, base_url, clock)
+        self._engine = engine
+
+    def put_bytes(self, key: str, data: bytes, content_type: str) -> None:
+        check_key(key)
+        with self._engine.begin() as conn:
+            conn.execute(text(
+                "INSERT INTO blob_objects (key, content_type, size_bytes, data) VALUES (:k, :ct, :n, :d) "
+                "ON CONFLICT (key) DO UPDATE SET content_type = EXCLUDED.content_type, "
+                "size_bytes = EXCLUDED.size_bytes, data = EXCLUDED.data, created_at = now()"),
+                {"k": key, "ct": content_type or "", "n": len(data), "d": data})
+
+    def write_stream(self, key: str, chunks, max_bytes: int, content_type: str = "") -> int:
+        buf = bytearray()
+        for chunk in chunks:
+            buf += chunk
+            if len(buf) > max_bytes:
+                raise OverflowError("object larger than signed size")
+        self.put_bytes(key, bytes(buf), content_type)
+        return len(buf)
+
+    def head(self, key: str) -> ObjectInfo | None:
+        check_key(key)
+        with self._engine.connect() as conn:
+            row = conn.execute(text("SELECT size_bytes, content_type FROM blob_objects WHERE key = :k"),
+                               {"k": key}).first()
+        return ObjectInfo(int(row[0]), row[1] or None, None) if row else None
+
+    def read_all(self, key: str, max_bytes: int) -> bytes:
+        check_key(key)
+        with self._engine.connect() as conn:
+            row = conn.execute(text("SELECT size_bytes, data FROM blob_objects WHERE key = :k"), {"k": key}).first()
+        if row is None:
+            raise StorageError("object not found")
+        if int(row[0]) > max_bytes:
+            raise OverflowError("object exceeds limit")
+        return bytes(row[1])
+
+    def download_to(self, key: str, out: BinaryIO, max_bytes: int) -> int:
+        data = self.read_all(key, max_bytes)
+        out.write(data)
+        return len(data)
+
+    def read_range(self, key: str, start: int, end_inclusive: int) -> bytes:
+        check_key(key)
+        if start < 0 or end_inclusive < start:
+            raise ValueError("invalid range")
+        with self._engine.connect() as conn:
+            row = conn.execute(text("SELECT substring(data FROM :s FOR :n) FROM blob_objects WHERE key = :k"),
+                               {"k": key, "s": start + 1, "n": end_inclusive - start + 1}).first()
+        if row is None:
+            raise StorageError("object not found")
+        return bytes(row[0])
+
+    def copy(self, src: str, dst: str) -> None:
+        check_key(src)
+        check_key(dst)
+        with self._engine.begin() as conn:
+            done = conn.execute(text(
+                "INSERT INTO blob_objects (key, content_type, size_bytes, data) "
+                "SELECT :dst, content_type, size_bytes, data FROM blob_objects WHERE key = :src "
+                "ON CONFLICT (key) DO UPDATE SET content_type = EXCLUDED.content_type, "
+                "size_bytes = EXCLUDED.size_bytes, data = EXCLUDED.data, created_at = now()"),
+                {"src": src, "dst": dst}).rowcount
+        if not done:
+            raise StorageError("object not found")
+
+    def delete(self, key: str) -> None:
+        check_key(key)
+        with self._engine.begin() as conn:
+            conn.execute(text("DELETE FROM blob_objects WHERE key = :k"), {"k": key})
 
 
 # ---------------------------------------------------------------------------------- Cloudflare R2

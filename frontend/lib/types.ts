@@ -15,7 +15,9 @@ export interface Meta {
   mode: Mode;
   version: string;
   simulated: boolean;
-  storage: string;
+  storage: "local-demo" | "database-demo" | "cloudflare-r2";
+  /** "periodic" when a scheduler wakes the worker every few minutes (serverless hosting). */
+  worker?: { schedule: "periodic" | "continuous"; period_minutes: number };
   default_timezone: string;
   limits: { video_bytes: number; image_bytes: number; thumbnail_bytes: number; images_per_project: number; account_bytes: number };
   public_stage_lead_minutes: number;

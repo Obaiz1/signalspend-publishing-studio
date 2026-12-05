@@ -16,7 +16,7 @@ from .errors import install_error_handlers
 from .media.router import router as media_router
 from .projects.router import router as projects_router
 from .schedules.router import router as schedules_router
-from .security import configure_logging
+from .security import configure_logging, constant_eq
 from .youtube.router import router as channels_router
 
 PREFIX = "/api/publishing/v1"
@@ -61,12 +61,35 @@ def create_app(ctx: AppContext | None = None) -> FastAPI:
         api.include_router(r)
     app.include_router(api)
 
+    @app.api_route(f"{PREFIX}/internal/worker-tick", methods=["GET", "POST"], include_in_schema=False)
+    def worker_tick(request: Request):
+        """Serverless hosting only: run the worker for one bounded tick. Off unless P4_WORKER_TICK_SECRET is set;
+        GET is accepted because platform cron services (e.g. Vercel Cron) send GET with a Bearer secret."""
+        secret = ctx.settings.worker_tick_secret
+        if not secret:
+            return JSONResponse({"code": "not_found", "message": "Not found.", "field_errors": {},
+                                 "request_id": request.state.request_id}, status_code=404)
+        if not constant_eq(request.headers.get("authorization", ""), f"Bearer {secret}"):
+            return JSONResponse({"code": "unauthenticated", "message": "Missing or wrong tick secret.",
+                                 "field_errors": {}, "request_id": request.state.request_id}, status_code=401)
+        from .worker.tick import run_tick
+
+        try:
+            return {"status": "ok", **run_tick(ctx)}
+        finally:
+            # Close pooled connections: the function instance may be frozen until the next request, and idle
+            # connections can keep a scale-to-zero database (Neon) awake and using its compute allowance.
+            ctx.engine.dispose()
+
     @app.get(f"{PREFIX}/meta")
     def meta():
         s = ctx.settings
         return {
             "mode": s.mode, "version": __version__, "simulated": s.is_demo,
-            "storage": "local-demo" if s.is_demo else "cloudflare-r2",
+            "storage": ("database-demo" if s.storage_backend == "database" else "local-demo")
+            if s.is_demo else "cloudflare-r2",
+            "worker": {"schedule": "periodic" if s.worker_period_minutes else "continuous",
+                       "period_minutes": s.worker_period_minutes},
             "default_timezone": s.default_timezone,
             "limits": {"video_bytes": s.max_video_bytes, "image_bytes": s.max_image_bytes,
                        "thumbnail_bytes": s.max_thumbnail_bytes, "images_per_project": s.max_images_per_project,

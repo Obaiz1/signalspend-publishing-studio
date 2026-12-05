@@ -1,9 +1,11 @@
 # Deployment and owner setup
 
-> **Status: BLOCKED — live integration not verified.** Everything below the demo section is implemented and
-> tested against fakes, but has not been run against real Google, YouTube or Cloudflare accounts. Nothing has been
-> deployed. Before calling the app production-ready, an owner must complete the setup and the two live checks at
-> the end.
+> **Status: BLOCKED — live integration not verified.** Live mode is implemented and tested against fakes, but has
+> not been run against real Google, YouTube or Cloudflare accounts, and no live deployment exists. Before calling
+> the app production-ready, an owner must complete the setup and the two live checks at the end.
+>
+> A **demo-mode** copy runs on Vercel at <https://signalspend-publishing-studio.vercel.app> (simulated YouTube, no
+> Google or R2 access). See [Hosted demo on Vercel](#hosted-demo-on-vercel).
 
 ## Processes
 
@@ -15,8 +17,10 @@
 | Worker | `python -m publishing_studio.worker` | — | Long-running. Run one or more; jobs are claimed safely. Stops cleanly on SIGTERM (finishes the current step) |
 | Web | `next start --port 3004` | 3004 | Serves pages and rewrites `/api/publishing/v1/*` to the API |
 
-The worker must be an always-on process. Serverless cron (for example Vercel cron jobs) is not a substitute: it has
-plan-dependent frequency and duration limits and would not survive a multi-minute upload.
+For live mode the worker must be an always-on process. Serverless cron is not a substitute there: it has
+plan-dependent frequency and duration limits and would not survive a multi-minute upload. The hosted demo is the
+one exception: its uploads are small and simulated, so a bounded "tick" called every few minutes is enough (see
+[Hosted demo on Vercel](#hosted-demo-on-vercel)).
 
 ## Demo mode (local, no accounts needed)
 
@@ -47,6 +51,11 @@ template: `.env.example`). The ones an operator usually sets:
 | `P4_LATE_GRACE_MINUTES` | 60 | After this, a late public job is held instead of published |
 | `P4_PUBLIC_STAGE_LEAD_MINUTES` | 30 | Lead time for YouTube-native release (`publish_at_time`) |
 | Limits | 200 MiB video, 10 MiB photo, 2 MiB thumbnail, 10 photos/project, 500 MiB/account, 8 GiB total | `P4_MAX_*` |
+| `P4_STORAGE_BACKEND` | `auto` (local disk) | `auto` (R2). `database` keeps demo media in PostgreSQL; refused in live mode |
+| `P4_INLINE_VIDEO_VERIFY` | `false` | Verify videos inside the "complete" request instead of the worker (small files only) |
+| `P4_WORKER_TICK_SECRET` | empty (route off) | ≥ 32 characters; enables `POST/GET /api/publishing/v1/internal/worker-tick` with `Authorization: Bearer …` |
+| `P4_WORKER_TICK_BUDGET_SECONDS` / `P4_WORKER_PERIOD_MINUTES` | 240 / 0 | How long one tick may work / how often ticks come (shown in the UI; 0 = always-on worker) |
+| `P4_CLIENT_IP_HEADER` | empty (socket peer) | Header with the real client IP, only behind a proxy that overwrites it (Vercel: `x-real-ip`) |
 
 Secrets go only into the server environment. There are **no** `NEXT_PUBLIC_*` variables.
 
@@ -107,10 +116,67 @@ putting the new key first and keeping the old one until `youtube_connections.key
 | Option | Fits | Notes |
 |---|---|---|
 | **One VM** (any provider) with `compose.yaml` + a TLS reverse proxy (Caddy/nginx) in front of port 3004 | Simplest; recommended for a first deployment | Change port bindings, set HTTPS origins and a real DB password. API and worker on the same private network; keep 8004 and 5434 off the public internet |
+| Everything on Vercel + Neon, **demo mode only** | The hosted demo | See [Hosted demo on Vercel](#hosted-demo-on-vercel). Not for live mode: no always-on worker, 4.5 MB request limit, media in the database |
 | Web on Vercel, API + worker on a container host, managed Postgres | Scales the web tier | The rewrite target (`P4_API_INTERNAL_URL`) must be reachable from Vercel; keep the worker always on; configure `FORWARDED_ALLOW_IPS` for the proxy addresses |
 
 `compose.yaml` is written for local use: every port is bound to `127.0.0.1`, and the frontend container has a fixed
 address so the API trusts `X-Forwarded-For` only from it (`FORWARDED_ALLOW_IPS`).
+
+## Hosted demo on Vercel
+
+A demo-mode copy for showing the product without installing anything. It never contacts Google or Cloudflare R2
+(demo mode refuses both), and it is separate from the existing SignalSpend app: its own Vercel project and its own
+database.
+
+| Item | Value |
+|---|---|
+| URL | <https://signalspend-publishing-studio.vercel.app> |
+| Vercel project | `signalspend-publishing-studio` (Hobby). The existing `signalspend-ai` project is not touched |
+| Database | Neon PostgreSQL `signalspend-publishing-db` (free plan, `us-east-1`), connected only to this project |
+| Web | Next.js, built from `project4/frontend` |
+| API | One Python function (`deploy/vercel/api/index.py`) serving FastAPI; `vercel.json` rewrites `/api/publishing/v1/*` to it |
+| Media | In the database (`blob_objects`, `P4_STORAGE_BACKEND=database`), served through the same signed URLs |
+| Worker | `POST /api/publishing/v1/internal/worker-tick`, protected by `P4_WORKER_TICK_SECRET`, called every 15 minutes by `.github/workflows/project4-worker-tick.yml` on `main`, plus a daily Vercel cron as a backstop. 15, not 5: each tick wakes the database, and a 5-minute tick would use up Neon's free compute allowance mid-month (LIMITATIONS) |
+
+**How a tick works** (`worker/tick.py`): heartbeat, maintenance, then run due jobs one at a time for up to
+`P4_WORKER_TICK_BUDGET_SECONDS` (240 s, below the 300 s function limit). If the next job comes due within the
+budget (for example the simulated processing check 10 s later), the tick waits for it, so one tick usually carries
+an upload from start to finish. Ticks may overlap: claims use the same locks, leases and fencing as the
+always-on worker. After each tick the API closes its pooled database connections, so an idle function instance
+does not keep the database awake.
+
+**Settings on the Vercel project (production):** `P4_MODE=demo`; `P4_PUBLIC_ORIGIN` and `P4_API_ORIGIN` = the URL
+above; `P4_TOKEN_ENCRYPTION_KEYS`, `P4_SESSION_SECRET`, `P4_WORKER_TICK_SECRET` and `CRON_SECRET` (same value as
+the tick secret) generated once and stored as sensitive variables; `P4_STORAGE_BACKEND=database`,
+`P4_INLINE_VIDEO_VERIFY=true`, `P4_DATA_DIR=/tmp/p4`; limits `P4_MAX_VIDEO_BYTES=4000000`,
+`P4_MAX_IMAGE_BYTES=3000000`, `P4_MAX_THUMBNAIL_BYTES=2000000`, 40 MiB per account, 300 MiB in total;
+`P4_SIM_PROCESSING_SECONDS=10`, `P4_PROCESSING_POLL_SECONDS=10`, `P4_HEARTBEAT_STALE_SECONDS=2700`,
+`P4_PUBLIC_STAGE_LEAD_MINUTES=60`, `P4_WORKER_PERIOD_MINUTES=15`, `P4_CLIENT_IP_HEADER=x-real-ip`. The Neon
+integration adds `DATABASE_URL_UNPOOLED`, which `api/index.py` uses (the API needs a direct connection, not the
+pooler).
+
+**On GitHub:** repository variable `P4_WORKER_TICK_URL` (the tick URL) and secret `P4_WORKER_TICK_SECRET`.
+
+### Redeploying
+
+```bash
+# 1. Assemble a plain folder outside the repository (OneDrive placeholders confuse the Vercel CLI)
+python project4/scripts/build_vercel_bundle.py --out <new empty folder>
+cd <that folder>
+vercel link --yes --project signalspend-publishing-studio
+# 2. Migrations, if the release adds any: run from project4/backend with the direct URL, e.g. from `vercel env pull`
+#    (alembic reads the URL from P4_DATABASE_URL)
+# 3. Deploy
+vercel deploy --prod
+# 4. Check
+python project4/scripts/smoke.py --base https://signalspend-publishing-studio.vercel.app
+```
+
+### Taking it down
+
+Delete the Vercel project `signalspend-publishing-studio` and the Neon resource `signalspend-publishing-db` in
+the Vercel dashboard, then delete `.github/workflows/project4-worker-tick.yml` from `main` and the GitHub variable
+and secret. Nothing else depends on them.
 
 ## Live verification (owner only, each step needs explicit approval)
 

@@ -1,3 +1,5 @@
+import type { Meta } from "./types";
+
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   if (n < 1024) return `${n} B`;
@@ -93,6 +95,13 @@ export function timezones(): string[] {
     /* fall through */
   }
   return ["UTC", "Asia/Karachi", "Asia/Dubai", "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Asia/Singapore"];
+}
+
+/** Where media is kept, in plain words, for this server's mode. */
+export function storagePlace(meta: Pick<Meta, "storage"> | null | undefined): string {
+  if (meta?.storage === "database-demo") return "the hosted demo's private database";
+  if (meta?.storage === "cloudflare-r2") return "Cloudflare R2";
+  return "local demo storage on this machine";
 }
 
 export const VISIBILITY_LABEL: Record<string, string> = { private: "Private", unlisted: "Unlisted", public: "Public" };

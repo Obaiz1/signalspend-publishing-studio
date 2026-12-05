@@ -87,6 +87,20 @@ class Settings(BaseSettings):
     # Demo-only: lets the composer inject a simulated provider fault to demonstrate retries/failures.
     demo_fault_injection: bool = True
 
+    # ---- Serverless hosting (e.g. Vercel): no shared disk and no always-on worker process.
+    # "auto" = local disk in demo mode, Cloudflare R2 in live mode. "database" = demo media kept in PostgreSQL.
+    storage_backend: Literal["auto", "database"] = "auto"
+    # Verify an uploaded video inside its "complete" request instead of in the worker (small files only).
+    inline_video_verify: bool = False
+    # Enables {prefix}/internal/worker-tick, called by a scheduler with "Authorization: Bearer <secret>".
+    worker_tick_secret: str = ""
+    # How long one tick may keep working (keep it below the platform's function time limit).
+    worker_tick_budget_seconds: float = Field(default=240, ge=1, le=900)
+    # For the UI: 0 = an always-on worker; N = the worker runs about every N minutes.
+    worker_period_minutes: int = Field(default=0, ge=0, le=24 * 60)
+    # Header carrying the real client IP, set only behind a proxy that overwrites it (Vercel: x-real-ip).
+    client_ip_header: str = ""
+
     @field_validator("public_origin", "api_origin")
     @classmethod
     def _strip_slash(cls, value: str) -> str:
@@ -194,6 +208,10 @@ def validate_settings(settings: Settings) -> Settings:
         except (ValueError, TypeError):
             problems.append("P4_TOKEN_ENCRYPTION_KEYS contains an invalid Fernet key")
             break
+    if settings.worker_tick_secret and len(settings.worker_tick_secret) < 32:
+        problems.append("P4_WORKER_TICK_SECRET must be at least 32 characters")
+    if settings.storage_backend == "database" and not settings.is_demo:
+        problems.append("P4_STORAGE_BACKEND=database is for demo mode only (live mode stores media in R2)")
     if settings.is_demo:
         if settings.allow_real_uploads:
             problems.append("P4_ALLOW_REAL_UPLOADS must be false in demo mode")

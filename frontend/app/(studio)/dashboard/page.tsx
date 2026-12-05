@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { StatusBadge, WorkerPill } from "@/components/status";
 import { Empty, Kpi, LoadingPage, Notice, PageHead, Panel, Progress } from "@/components/ui";
-import { bytes, dateTime, eventLabel, relative } from "@/lib/format";
+import { bytes, dateTime, eventLabel, relative, storagePlace } from "@/lib/format";
 import { useApi, useNow } from "@/lib/hooks";
 import { useSession, useTimezone } from "@/lib/session";
 import type { Dashboard, Schedule } from "@/lib/types";
@@ -91,11 +91,17 @@ function DashboardView() {
       {params.get("welcome") && <Notice tone="ok" title="Account created">You&apos;re signed in. Follow the steps below to schedule your first upload.</Notice>}
       {meta?.simulated && (
         <div className="sim-banner" role="note">
-          <strong>Demo mode.</strong> Uploads go to a simulated YouTube channel and media stays on this machine. Results are labelled SIMULATED and
-          never link to youtube.com.
+          <strong>Demo mode.</strong> Uploads go to a simulated YouTube channel and media stays in {storagePlace(meta)}. Results are labelled
+          SIMULATED and never link to youtube.com.
         </div>
       )}
-      {d.worker.status !== "online" && (
+      {d.worker.status !== "online" && meta?.worker?.schedule === "periodic" && (
+        <Notice tone="warn" title="The publishing worker has not run recently">
+          On this hosted demo a scheduler wakes the worker about every {meta.worker.period_minutes} minutes. Uploads that are due wait until its next
+          run; nothing is lost.
+        </Notice>
+      )}
+      {d.worker.status !== "online" && meta?.worker?.schedule !== "periodic" && (
         <Notice tone="warn" title="The publishing worker is not running">
           Scheduled uploads start only while the background worker is online. Start it with <code>python -m publishing_studio.worker</code> or{" "}
           <code>docker compose up worker</code>.

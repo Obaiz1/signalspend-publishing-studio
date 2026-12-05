@@ -29,6 +29,8 @@ const config: NextConfig = {
   devIndicators: false,
   poweredByHeader: false,
   async rewrites() {
+    // On Vercel the API is a Python function on the same domain, routed by vercel.json; no proxy needed.
+    if (process.env.VERCEL) return [];
     return [{ source: "/api/publishing/v1/:path*", destination: `${API_INTERNAL}/api/publishing/v1/:path*` }];
   },
   async headers() {

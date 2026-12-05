@@ -154,7 +154,13 @@ export function StudioShell({ children }: { children: ReactNode }) {
         ))}
         <div className="rail-foot">
           <div style={{ fontWeight: 700, color: "#c3cfe1" }}>{meta?.simulated ? "Demo mode — simulated YouTube" : "Live mode"}</div>
-          <div>{meta?.simulated ? "Local private storage · nothing leaves this machine" : "Cloudflare R2 · YouTube Data API"}</div>
+          <div>
+            {meta?.storage === "database-demo"
+              ? "Hosted demo · private demo database"
+              : meta?.simulated
+                ? "Local private storage · nothing leaves this machine"
+                : "Cloudflare R2 · YouTube Data API"}
+          </div>
         </div>
       </nav>
       <div className="main">

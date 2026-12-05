@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { PageHead, Panel } from "@/components/ui";
-import { bytes } from "@/lib/format";
+import { bytes, storagePlace } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
 const STATUSES: [string, string, string][] = [
@@ -123,7 +123,7 @@ export default function HelpPage() {
         </Panel>
         <Panel title="Privacy & data" id="privacy">
           <ul className="stack tight" style={{ margin: 0, paddingLeft: 18 }}>
-            <li>Media is stored privately ({meta?.simulated ? "local demo storage" : "Cloudflare R2"}) and shown only through short-lived signed links.</li>
+            <li>Media is stored privately ({storagePlace(meta)}) and shown only through short-lived signed links.</li>
             <li>Google tokens are encrypted at rest, never sent to the browser, and erased when you disconnect or delete your account.</li>
             <li>Passwords are hashed with Argon2id. Sessions use HttpOnly cookies with CSRF protection.</li>
             <li>Each account can only see its own projects, media, channels and schedules.</li>
