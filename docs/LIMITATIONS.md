@@ -1,0 +1,78 @@
+# Known limitations
+
+Honest list as of 2026-12-05. "Not verified" means the code path exists and is tested against fakes or the
+simulator, but has not run against the real service.
+
+## Blocked: live integrations not verified
+
+| Area | State | What closes it |
+|---|---|---|
+| Google OAuth consent, token exchange, `channels.list` | **BLOCKED — live integration not verified.** Tested with a fake Google (`tests/test_google_adapter.py`, `tests/test_oauth.py`) | Owner creates the OAuth client (DEPLOYMENT §1) and connects a channel in live mode |
+| YouTube resumable upload, processing, privacy/`publishAt` readback, thumbnails | **BLOCKED — live integration not verified.** Tested against the simulator and a fake HTTP server | Owner runs `scripts/verify_live_youtube.py` (private test video, one quota call) |
+| Cloudflare R2 presigned PUT/GET, HEAD, copy, delete, CORS | **BLOCKED — live integration not verified.** Adapter tested offline with botocore's Stubber (`tests/test_r2_storage.py`) | Owner runs `scripts/r2_smoke.py` against a private bucket |
+| Hosting | Nothing deployed | Owner picks a host (DEPLOYMENT) |
+
+No external upload, paid subscription or deployment was made, because none was authorised.
+
+## Design limits
+
+- **Rate limiting is in-process.** Counters live in each API process: a restart resets them, and N API instances
+  allow N times the limit. A shared store (Redis or a Postgres table) would be needed for a multi-instance deployment.
+- **Registration reveals whether an email is registered** (409 `email_taken`). This is a deliberate usability
+  trade-off, mitigated only by the registration rate limit. Login does not reveal it.
+- **No email features:** no email verification, no password reset by email, no notifications. A user who forgets
+  the password needs an operator.
+- **One channel per connection.** If the Google account has several channels, consent is refused as
+  `ambiguous_channel`; the user must choose a single channel (brand account) at Google's account picker.
+- **Per-channel upload serialisation depends on leases.** Claims are serialised with an advisory lock and a
+  re-check of running uploads, but a worker that stalls for longer than its lease (5 minutes) without renewing it
+  lets another upload to that channel start.
+- **Video verification holds the asset row locked** while the worker downloads and parses the file (up to
+  200 MiB). Other edits to that asset wait until it finishes.
+- **No orphan sweep of the bucket.** Cleanup deletes the objects the database knows about (finished, aborted and
+  expired uploads; deleted assets and accounts). Objects that were never recorded are not found by listing the
+  bucket; an R2 lifecycle rule on `staging/` is recommended as a safety net.
+- **Videos already on YouTube are never deleted by the app**, including on account deletion. They belong to the
+  user's channel; the user removes them in YouTube Studio.
+- **Size limits:** 200 MiB per video, 2 MiB per thumbnail (YouTube allows much more), 500 MiB per account, 8 GiB in
+  total. They are settings, kept small for cost control.
+- **The schedule list reads all of a user's schedules in the requested range** and filters the derived status
+  group in Python before counting the limit. Fine for hundreds of schedules per user; a very large account would
+  need the group stored as a column and filtered in SQL.
+- **Demo storage is local disk** (`project4/.data/`). It is for demos and tests only.
+- **Single time source:** schedules depend on the server clock; hosts must run NTP.
+- **Late public releases are held, not published** after `P4_LATE_GRACE_MINUTES` (60). This is intentional, but it
+  means a long worker outage needs the user to reschedule.
+
+## Front end
+
+- Field errors are announced (`role="alert"`) but focus is not moved to the first error automatically.
+- Pages are client-rendered; there is no server-side rendering of user data (by design, so cookies stay
+  first-party through the rewrite).
+- The Content-Security-Policy allows `'unsafe-inline'` for scripts and styles (needed by the pre-paint theme script
+  and Next.js inline bootstrapping; no nonces). Other directives are strict (`default-src 'self'`,
+  `frame-ancestors 'none'`, `object-src 'none'`). A nonce-based CSP would remove this.
+- Must be opened as `http://localhost:3004` locally, not `127.0.0.1` (Origin check).
+- Browser tests use the Microsoft Edge channel, because Playwright's bundled Chromium cannot decode H.264 for the
+  video preview.
+
+## Engineering
+
+- Both images build and start (TEST_EVIDENCE), but the complete `docker compose up` stack was not run end to end
+  on this machine; the same flows were tested with the local-process stack (`scripts/dev.py`).
+- The backend image installs the full lock file, which includes test tools (pytest, Pygments); a separate runtime
+  lock would trim it.
+- The frontend image is 884 MB (full `node_modules` minus dev dependencies). Next.js `output: "standalone"` would
+  make it much smaller; not done yet.
+
+- Python code passes `ruff check` (rules E, F, I, B, UP); `ruff format` is not enforced.
+- The browser tests need `P4_REGISTER_PER_HOUR` raised (they register many accounts from one IP).
+- **OneDrive folders break two tools.** OneDrive turns synced files into reparse points. Node 24 reports them as
+  symbolic links, so Playwright's test discovery silently skips them (`npx playwright test --list` showed 1 of 18
+  tests), and Docker BuildKit refuses them ("invalid file request Dockerfile"). Work from a clone outside OneDrive,
+  or run the tests and the image build from a plain copy, as was done for TEST_EVIDENCE.
+- On Windows, `isatty()` is true for `NUL`, so the live scripts' terminal check can be passed with `< NUL`; they then
+  stop cleanly at the first prompt ("Cancelled: no confirmation was typed") without contacting any service.
+- The existing SignalSpend app's Next.js 16.4.3 has a published security advisory (its first `next build` fails the
+  advisory check). Project 4 uses 16.5.0. The existing app was not upgraded, because its lock file must not be
+  changed without the owner's approval.
