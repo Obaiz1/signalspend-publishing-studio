@@ -1,0 +1,20 @@
+# Project 4 — never commit runtime data, secrets, media or local tooling
+.data/
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+.next/
+*.tsbuildinfo
+playwright-report/
+test-results/
+frontend/next-env.d.ts
+scripts/.sample-media/
+*.log
+*.dump

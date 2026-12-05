@@ -1,0 +1,8 @@
+# Files executed inside Linux containers must keep LF endings even on Windows checkouts.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.ini text eol=lf
+*.mako text eol=lf

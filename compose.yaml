@@ -1,0 +1,87 @@
+# SignalSpend AI — Video Publishing Studio (Project 4). Self-contained: ports 3004 / 8004 / 5434 only.
+#   cp .env.example .env      (demo mode works with the defaults)
+#   docker compose up --build
+# Every port is bound to 127.0.0.1. This file is for local use and demos, not a production deployment.
+name: signalspend-p4
+
+x-backend-env: &backend-env
+  P4_MODE: ${P4_MODE:-demo}
+  P4_PUBLIC_ORIGIN: ${P4_PUBLIC_ORIGIN:-http://localhost:3004}
+  P4_API_ORIGIN: ${P4_API_ORIGIN:-http://localhost:8004}
+  P4_DATABASE_URL: postgresql://publisher:${P4_DB_PASSWORD:-local-dev-only}@db:5432/publishing
+  P4_TOKEN_ENCRYPTION_KEYS: ${P4_TOKEN_ENCRYPTION_KEYS:-}
+  P4_SESSION_SECRET: ${P4_SESSION_SECRET:-}
+  P4_GOOGLE_CLIENT_ID: ${P4_GOOGLE_CLIENT_ID:-}
+  P4_GOOGLE_CLIENT_SECRET: ${P4_GOOGLE_CLIENT_SECRET:-}
+  P4_GOOGLE_REDIRECT_URI: ${P4_GOOGLE_REDIRECT_URI:-http://localhost:3004/api/publishing/v1/channels/youtube/callback}
+  P4_R2_ACCOUNT_ID: ${P4_R2_ACCOUNT_ID:-}
+  P4_R2_ACCESS_KEY_ID: ${P4_R2_ACCESS_KEY_ID:-}
+  P4_R2_SECRET_ACCESS_KEY: ${P4_R2_SECRET_ACCESS_KEY:-}
+  P4_R2_BUCKET: ${P4_R2_BUCKET:-}
+  P4_R2_ENDPOINT: ${P4_R2_ENDPOINT:-}
+  P4_ALLOW_REAL_UPLOADS: ${P4_ALLOW_REAL_UPLOADS:-false}
+  P4_DEFAULT_TIMEZONE: ${P4_DEFAULT_TIMEZONE:-Asia/Karachi}
+  P4_WORKER_POLL_SECONDS: ${P4_WORKER_POLL_SECONDS:-15}
+  P4_SIM_PROCESSING_SECONDS: ${P4_SIM_PROCESSING_SECONDS:-20}
+  P4_DATA_DIR: /data
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: publisher
+      POSTGRES_PASSWORD: ${P4_DB_PASSWORD:-local-dev-only}
+      POSTGRES_DB: publishing
+    ports: ["127.0.0.1:5434:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U publisher -d publishing"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    volumes: [studio-data:/data]
+    depends_on:
+      db: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    build: ./backend
+    environment: *backend-env
+    ports: ["127.0.0.1:8004:8004"]
+    volumes: [studio-data:/data]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    command: ["python", "-m", "publishing_studio.worker"]
+    environment: *backend-env
+    volumes: [studio-data:/data]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        P4_API_INTERNAL_URL: http://api:8004
+        P4_API_ORIGIN: ${P4_API_ORIGIN:-http://localhost:8004}
+        P4_STORAGE_ORIGINS: ${P4_STORAGE_ORIGINS:-}
+    ports: ["127.0.0.1:3004:3004"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  studio-data:

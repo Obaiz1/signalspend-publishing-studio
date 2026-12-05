@@ -1,0 +1,92 @@
+"""FastAPI application factory (``uvicorn publishing_studio.main:app``)."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from . import __version__
+from .auth.router import router as auth_router
+from .config import get_settings
+from .context import AppContext, build_context
+from .dashboard.router import router as dashboard_router
+from .errors import install_error_handlers
+from .media.router import router as media_router
+from .projects.router import router as projects_router
+from .schedules.router import router as schedules_router
+from .security import configure_logging
+from .youtube.router import router as channels_router
+
+PREFIX = "/api/publishing/v1"
+MAX_JSON_BYTES = 1024 * 1024
+
+
+def create_app(ctx: AppContext | None = None) -> FastAPI:
+    configure_logging()
+    if ctx is None:
+        ctx = build_context(get_settings())
+    app = FastAPI(
+        title="Video Publishing Studio API",
+        version=__version__,
+        openapi_url=f"{PREFIX}/openapi.json",
+        docs_url=f"{PREFIX}/docs" if ctx.settings.is_demo else None,
+        redoc_url=None,
+    )
+    app.state.ctx = ctx
+    install_error_handlers(app)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        request.state.request_id = uuid.uuid4().hex[:16]
+        path = request.url.path
+        is_blob = path.startswith(f"{PREFIX}/media/blob/")
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not is_blob:
+            length = request.headers.get("content-length")
+            if length and length.isdigit() and int(length) > MAX_JSON_BYTES:
+                return JSONResponse({"code": "payload_too_large", "message": "Request body is too large.",
+                                     "field_errors": {}, "request_id": request.state.request_id}, status_code=413)
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("X-Request-ID", request.state.request_id)
+        if path.startswith(PREFIX) and not is_blob:
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    api = APIRouter(prefix=PREFIX)
+    for r in (auth_router, projects_router, media_router, channels_router, schedules_router, dashboard_router):
+        api.include_router(r)
+    app.include_router(api)
+
+    @app.get(f"{PREFIX}/meta")
+    def meta():
+        s = ctx.settings
+        return {
+            "mode": s.mode, "version": __version__, "simulated": s.is_demo,
+            "storage": "local-demo" if s.is_demo else "cloudflare-r2",
+            "default_timezone": s.default_timezone,
+            "limits": {"video_bytes": s.max_video_bytes, "image_bytes": s.max_image_bytes,
+                       "thumbnail_bytes": s.max_thumbnail_bytes, "images_per_project": s.max_images_per_project,
+                       "account_bytes": s.max_account_bytes},
+            "public_stage_lead_minutes": s.public_stage_lead_minutes,
+            "late_grace_minutes": s.late_grace_minutes,
+            "demo_faults": _faults() if s.is_demo and s.demo_fault_injection else {},
+            "real_uploads_enabled": s.allow_real_uploads,
+        }
+
+    return app
+
+
+def _faults() -> dict[str, str]:
+    from .youtube.simulated import FAULTS
+
+    return FAULTS
+
+
+def __getattr__(name: str):  # lazy ``app`` so importing the module in tests does not need env config
+    if name == "app":
+        return create_app()
+    raise AttributeError(name)
