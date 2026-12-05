@@ -22,6 +22,7 @@ x-backend-env: &backend-env
   P4_ALLOW_REAL_UPLOADS: ${P4_ALLOW_REAL_UPLOADS:-false}
   P4_DEFAULT_TIMEZONE: ${P4_DEFAULT_TIMEZONE:-Asia/Karachi}
   P4_WORKER_POLL_SECONDS: ${P4_WORKER_POLL_SECONDS:-15}
+  P4_REGISTER_PER_HOUR: ${P4_REGISTER_PER_HOUR:-8}
   P4_SIM_PROCESSING_SECONDS: ${P4_SIM_PROCESSING_SECONDS:-20}
   P4_DATA_DIR: /data
 
@@ -51,7 +52,9 @@ services:
 
   api:
     build: ./backend
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      FORWARDED_ALLOW_IPS: 172.30.4.30  # only the frontend proxy may set X-Forwarded-For
     ports: ["127.0.0.1:8004:8004"]
     volumes: [studio-data:/data]
     depends_on:
@@ -78,9 +81,18 @@ services:
         P4_API_ORIGIN: ${P4_API_ORIGIN:-http://localhost:8004}
         P4_STORAGE_ORIGINS: ${P4_STORAGE_ORIGINS:-}
     ports: ["127.0.0.1:3004:3004"]
+    networks:
+      default:
+        ipv4_address: 172.30.4.30
     depends_on:
       api: {condition: service_healthy}
     restart: unless-stopped
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.4.0/24
 
 volumes:
   pgdata:
