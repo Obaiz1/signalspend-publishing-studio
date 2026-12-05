@@ -9,7 +9,7 @@ verified** (last section).
 
 | Suite | Command | Result |
 |---|---|---|
-| Backend tests (real PostgreSQL) | `cd backend && .venv/Scripts/python -m pytest -q` | **138 passed**, 0 failed (107 s); 1 warning (Starlette deprecation of httpx in its TestClient) |
+| Backend tests (real PostgreSQL) | `cd backend && .venv/Scripts/python -m pytest -q` | **143 passed**, 0 failed (133 s); 1 warning (Starlette deprecation of httpx in its TestClient) |
 | Backend lint | `.venv/Scripts/python -m ruff check .` | All checks passed |
 | Scripts lint | `ruff check scripts --line-length 120 --select E,F,I,B,UP` | All checks passed |
 | Frontend types + lint | `cd frontend && npm run check` | Pass (tsc + eslint, exit 0) |
@@ -34,8 +34,8 @@ verified** (last section).
 | `test_schedules.py` | 11 | Karachi/DST conversion, validation, cross-tenant refs, idempotency + repeat confirmation, draft/approve, edit/reschedule with versions, cancel/delete, derived dashboard counts, exhaustive transition table, never "Published" without public readback |
 | `test_worker.py` | 29 | Upload with the browser closed, public/unlisted, native release across a worker restart, two workers, crash mid-upload resume, network drop (multi-chunk and single-chunk), lost/ambiguous final response, retries, quota wait, permanent/processing failures, thumbnail refusal, revoked auth, late jobs, cancel/edit races, disconnect rules, heartbeat, real uploads disabled, processing timeout, account deletion |
 | `test_api_extras.py` | 5 | Meta lists, media detail, group filter before limit, disconnect impact with in-flight work, configurable registration limit |
-| `test_serverless.py` | 12 | Hosted-demo mode: database storage (round trip, ranges, copy, limits, key validation), image and video uploads with inline verification, Range/416/HEAD previews, oversize PUT refused, tick endpoint auth (401/404, hidden from OpenAPI), one tick carrying a due upload to completion, tick budget, `x-real-ip` rate limiting, config rules, `STORAGE EXTERNAL` migration |
-| **Total** | **138** | |
+| `test_serverless.py` | 17 | Hosted-demo mode: database storage (round trip, ranges, copy, limits, key validation), part layout and ranges across part boundaries, uploads in parts over HTTP (retried part, open-ended range capped at one part, 416 `range_required`, publish through a tick), malformed parts refused, image and video uploads with inline verification, oversize PUT refused, tick endpoint auth (401/404, hidden from OpenAPI), one tick carrying a due upload to completion, tick budget, rate limits shared by two API instances (hashed keys, sliding window, pruning), `x-real-ip`, config rules, migration `0003` splitting a 9 MB blob and its downgrade restoring it |
+| **Total** | **143** | |
 
 The browser checks also passed `P4_REGISTER_PER_HOUR=500` to the API, because every test registers from the same IP.
 
@@ -114,12 +114,17 @@ touched (it is not Git-connected, so the push to `main` did not redeploy it).
 | Check | Result |
 |---|---|
 | Migrations from an operator machine (`alembic upgrade head`) | Head `0002`, 16 tables, `blob_objects.data` storage `e` (external), PostgreSQL 18.7 |
-| `vercel deploy --prod` from the bundle (`scripts/build_vercel_bundle.py`) | Build and deploy READY (twice: initial, then 15-minute cadence + pool reset) |
+| `vercel deploy --prod` from the bundle (`scripts/build_vercel_bundle.py`) | Build and deploy READY (three times: initial; 15-minute cadence + pool reset; uploads in parts + shared rate limits) |
+| Migration `0003` on Neon (before the third deploy) | `0002` → `0003` in 9 s; the one existing blob moved into `blob_parts`; `rate_limit_hits` created; parts stored `EXTERNAL` |
 | `/health/live`, `/meta`, `/health/ready` | 200; meta reports `database-demo` storage and a periodic worker; ready: database ok, migrations `0002`, storage `database` |
 | Tick without the secret | 401 `unauthenticated` |
 | `python scripts/smoke.py --base <url>` | **13/13 PASS** (after one tick, so the worker is `online`), on both deployments |
 | Full flow on production (throwaway account, deleted afterwards) | 231 KB MP4 `ready` straight after "complete" (8 s, 1280×720); preview `Range: bytes=0-1023` → 206; simulated channel connected; private schedule 4 minutes ahead; the first tick waited inside its 240 s budget and ran the upload, the second finished processing → `completed` with `SIM-7B8B22C52E` |
-| GitHub Actions `workflow_dispatch` of `project4-worker-tick.yml` on `main` | Success in 10 s; endpoint answered `{"status":"ok","steps":1,…}`; readiness then showed the worker `online`. The scheduled (cron) runs had not fired yet when this was written |
+| GitHub Actions `workflow_dispatch` of `project4-worker-tick.yml` on `main` | Success in 10 s; endpoint answered `{"status":"ok","steps":1,…}`; readiness then showed the worker `online` |
+| Large file on production (after the third deploy; throwaway account, deleted) | Init offered `part_size` 4,000,000; a 12,000,000-byte MP4 uploaded in 3 parts and verified (`ready`, 30 s) in 9.9 s; `Range: bytes=0-` → 206 `bytes 0-3999999/12000000`; a range across the part boundary → 206 with the right 20 bytes; suffix range → 206; whole-file GET → 416 `range_required`; scheduled 3 minutes ahead, then one GitHub-dispatched tick → `completed` (`SIM-A50F4AB5A6`) |
+| Shared rate limit on production | 9 wrong logins for one email → 401 ×8, then 429 |
+| Keep-alive job (`workflow_dispatch` with `keepalive=true`) | Both jobs succeeded; the `enable` API call returned success. Whether this prevents the 60-day pause cannot be observed yet |
+| Scheduled (cron) runs | None observed when this was written (first slot 18:07 UTC passed without a run; GitHub often starts new schedules late) |
 
 ## Live integrations
 

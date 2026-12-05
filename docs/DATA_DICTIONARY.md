@@ -1,6 +1,6 @@
 # Data dictionary
 
-PostgreSQL schema created by Alembic migrations `0001` and `0002` (`backend/migrations/versions/`). Generated from the live
+PostgreSQL schema created by Alembic migrations `0001`–`0003` (`backend/migrations/versions/`). Generated from the live
 `information_schema` of the migrated development database on 2026-12-05. All timestamps are `timestamptz` and
 stored in UTC. All primary keys are UUIDs except where noted. Every user-owned table carries `user_id`, and every
 query is scoped by it; composite unique keys `(id, user_id)` let foreign keys enforce same-owner references.
@@ -163,15 +163,32 @@ On serverless hosting the bounded tick reports as `serverless-tick`.
 The simulated YouTube provider's state, stored in the database so the API and the worker see the same "remote"
 videos across restarts. Text primary keys (`SIM-…`). Never populated in live mode.
 
-## blob_objects (hosted demo only, migration `0002`)
+## blob_objects, blob_parts (hosted demo only, migrations `0002`, `0003`)
 Media bytes for the hosted demo (`P4_STORAGE_BACKEND=database`), which has no shared disk. Empty in local demo
-mode (files on disk) and refused in live mode (Cloudflare R2). Rows are addressed by the same storage keys as the
-other backends and are reached only through short-lived signed URLs.
+mode (files on disk) and refused in live mode (Cloudflare R2). Objects are addressed by the same storage keys as
+the other backends and reached only through short-lived signed URLs. Migration `0003` split the original
+single-row objects into parts and dropped `blob_objects.data` and `size_bytes`.
+
+`blob_objects`
 
 | Column | Type | Notes |
 |---|---|---|
 | key | varchar(400) PK | `[staging/]users/{user}/projects/{project}/{asset}/{name}`, validated before every access |
 | content_type | varchar(64) | Signed MIME type |
-| size_bytes | bigint | |
-| data | bytea | `STORAGE EXTERNAL` (stored out of line, uncompressed) so range reads for video previews fetch only the requested bytes |
 | created_at | timestamptz | |
+
+`blob_parts` — the object's bytes in pieces of at most 4,000,000 bytes, so each upload request and each preview
+response stays under the platform's 4.5 MB body limit. Deleted with the object (`ON DELETE CASCADE`).
+
+| Column | Type | Notes |
+|---|---|---|
+| key | varchar(400) PK, FK → blob_objects | |
+| offset_bytes | bigint PK | Multiple of 4,000,000 |
+| size_bytes | int | ≤ 4,000,000; the object's size is the sum (an unfinished upload reports what has arrived) |
+| data | bytea | `STORAGE EXTERNAL` (stored out of line, uncompressed) so range reads fetch only the requested bytes |
+
+## rate_limit_hits (migration `0003`)
+One row per counted attempt for the sliding-window rate limits, shared by all API instances: `id` (identity),
+`key_hash` (SHA-256 hex of the limiter key, e.g. `login:<ip>:<email>` — the key itself is never stored), `at`
+(timestamptz). Index `(key_hash, at)`. Rows older than the window are removed on the next attempt for that key, and
+the worker deletes anything older than a day.

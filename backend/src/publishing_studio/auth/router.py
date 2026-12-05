@@ -129,7 +129,7 @@ class DeleteAccountIn(BaseModel):
 
 
 def limiter(ctx: AppContext) -> RateLimiter:
-    return ctx.extras.setdefault("limiter", RateLimiter())
+    return ctx.extras.setdefault("limiter", RateLimiter(ctx))
 
 
 def _set_session_cookie(response: Response, ctx: AppContext, raw: str, expires: datetime) -> None:

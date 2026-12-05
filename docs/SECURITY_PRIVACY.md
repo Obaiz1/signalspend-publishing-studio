@@ -18,7 +18,7 @@ Cloudflare behaviour are implemented but not verified against the real services 
 - Passwords: Argon2id (time cost 3, 64 MiB memory, parallelism 2), 10–128 characters. Unknown emails are checked against a dummy hash so login timing does not reveal accounts.
 - Sessions: 32-byte random tokens; only the SHA-256 hash is stored. Cookie `p4_session`, `HttpOnly`, `SameSite=Lax`, `Secure` when `P4_PUBLIC_ORIGIN` is HTTPS (the pre-sign-in CSRF cookie `p4_csrf` is `SameSite=Strict`). TTL 7 days (`P4_SESSION_TTL_HOURS`). Password change revokes other sessions; sign-out revokes the current one.
 - CSRF: mutating requests need `X-CSRF-Token` = HMAC(session id) **and** an allowed `Origin` (`P4_PUBLIC_ORIGIN`/`P4_API_ORIGIN`) or `Sec-Fetch-Site: same-origin`. Before sign-in a signed double-submit token is used.
-- Rate limits (in-process): registration 8/h per IP (configurable), login 30/5 min per IP and 8/5 min per IP+email, password change and account deletion 5/15 min per user. Behind the Next.js proxy the API trusts `X-Forwarded-For` only from the proxy address (`FORWARDED_ALLOW_IPS`).
+- Rate limits (shared by all API instances, PostgreSQL; limiter keys stored only as SHA-256 hashes): registration 8/h per IP (configurable), login 30/5 min per IP and 8/5 min per IP+email, password change and account deletion 5/15 min per user. Behind the Next.js proxy the API trusts `X-Forwarded-For` only from the proxy address (`FORWARDED_ALLOW_IPS`).
 
 ## Authorisation and tenancy
 Every query filters by the signed-in user's id; composite foreign keys `(id, user_id)` make cross-user references

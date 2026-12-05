@@ -17,8 +17,9 @@ owner authorised; it uses the free Vercel Hobby and Neon plans.
 
 ## Design limits
 
-- **Rate limiting is in-process.** Counters live in each API process: a restart resets them, and N API instances
-  allow N times the limit. A shared store (Redis or a Postgres table) would be needed for a multi-instance deployment.
+- **Rate limits live in PostgreSQL** (`rate_limit_hits`, sliding window, keys stored as SHA-256 hashes), so every API
+  instance enforces the same limits and restarts do not reset them. Each counted attempt is one small write; under
+  very heavy traffic a dedicated store (Redis) would be cheaper.
 - **Registration reveals whether an email is registered** (409 `email_taken`). This is a deliberate usability
   trade-off, mitigated only by the registration rate limit. Login does not reveal it.
 - **No email features:** no email verification, no password reset by email, no notifications. A user who forgets
@@ -57,13 +58,16 @@ platform, not the app:
 - **Why 15 minutes, not 5:** each tick wakes the database, and Neon's free plan sleeps only after 5 idle minutes and
   allows 100 compute-hours a month. A 5-minute tick would keep it awake all month (about 186 compute-hours at
   0.25 CU) and the database would stop mid-month. Every 15 minutes uses roughly a third of that.
-- **GitHub pauses scheduled workflows after 60 days without repository activity.** Re-enable the workflow in the
-  Actions tab (or push any commit) if uploads stop.
-- **Small files only:** Vercel limits a request body to 4.5 MB, so the demo caps videos at 4 MB and photos at 3 MB,
-  with 40 MiB per account and 300 MiB in total (the free database has 1 GB).
-- **Media is stored in PostgreSQL** (`blob_objects`). Fine for a demo of small files; not a design for real use.
-- **Rate limits are per function instance.** Vercel can run several instances, each with its own in-process
-  counters, so the effective limit is higher than configured. Client IPs come from Vercel's `x-real-ip` header.
+- **GitHub pauses scheduled workflows after 60 days without repository activity.** A weekly keep-alive job in the
+  same workflow re-enables it through the GitHub API, the method keepalive actions use. Whether that holds off the
+  pause can only be confirmed once 60 quiet days pass; if uploads stop, re-enable the workflow in the Actions tab.
+- **File sizes:** Vercel limits one request or response body to 4.5 MB. The browser therefore uploads videos in
+  parts of 4,000,000 bytes and the player fetches them in ranges of at most that size, which allows videos up to
+  50 MiB. Photos are fetched whole by `<img>`, so they stay at 4,000,000 bytes or less. Storage caps: 100 MiB per
+  account and 600 MiB in total (the free database has 1 GB). A video cannot be downloaded in one request (the API
+  answers 416 `range_required`); it can only be played.
+- **Media is stored in PostgreSQL** (`blob_objects` + `blob_parts`). Fine for a demo; not a design for real use.
+- **Client IPs** come from Vercel's `x-real-ip` header (`P4_CLIENT_IP_HEADER`).
 - **Cold starts:** the first request after a quiet period takes a few seconds (function start + database wake-up).
 
 ## Front end

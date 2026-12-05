@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import threading
-import time
-from collections import defaultdict, deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import Depends, Request
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from .context import AppContext
+from .db import session_scope
 from .errors import Forbidden, TooMany, Unauthenticated
-from .models import User, UserSession
+from .models import RateLimitHit, User, UserSession
 from .security import constant_eq, hmac_hex, new_token, sha256_hex
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -126,27 +124,27 @@ def check_csrf(request: Request, ctx: AppContext) -> None:
 
 # ----------------------------------------------------------------------------------- rate limits
 class RateLimiter:
-    """In-process sliding window. Adequate for one API instance; documented in LIMITATIONS.md."""
+    """Sliding-window limits shared by every API instance: one row per counted attempt in ``rate_limit_hits``,
+    serialised per key with a transaction-scoped advisory lock. Keys are stored as SHA-256 hashes."""
 
-    def __init__(self):
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
-        self._lock = threading.Lock()
+    def __init__(self, ctx: AppContext):
+        self.ctx = ctx
 
     def hit(self, key: str, limit: int, window_seconds: float) -> None:
-        now = time.monotonic()
-        with self._lock:
-            q = self._hits[key]
-            while q and q[0] <= now - window_seconds:
-                q.popleft()
-            if len(q) >= limit:
-                retry = int(window_seconds - (now - q[0])) + 1
+        now = self.ctx.clock.now()
+        key_hash = sha256_hex(key)
+        with session_scope(self.ctx.factory) as db:
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:h, 0))"), {"h": key_hash})
+            db.execute(delete(RateLimitHit).where(RateLimitHit.key_hash == key_hash,
+                                                  RateLimitHit.at <= now - timedelta(seconds=window_seconds)))
+            count, oldest = db.execute(select(func.count(), func.min(RateLimitHit.at))
+                                       .where(RateLimitHit.key_hash == key_hash)).one()
+            if count >= limit:
+                retry = int(window_seconds - (now - oldest).total_seconds()) + 1
                 raise TooMany("Too many attempts. Please wait and try again.",
-                              headers={"Retry-After": str(retry)})
-            q.append(now)
+                              headers={"Retry-After": str(max(retry, 1))})
+            db.add(RateLimitHit(key_hash=key_hash, at=now))
 
-    def reset(self) -> None:
-        with self._lock:
-            self._hits.clear()
 
 
 def client_ip(request: Request) -> str:

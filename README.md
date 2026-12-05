@@ -12,9 +12,9 @@ dependencies and lock files.
 | | |
 |---|---|
 | **Status** | Demo mode is fully working end to end and tested. Live Google/YouTube and Cloudflare R2 adapters are implemented and tested against fakes, but **BLOCKED — live integration not verified** (no credentials or owner approval were available). |
-| **Hosted demo** | <https://signalspend-publishing-studio.vercel.app> — demo mode on Vercel + Neon (simulated YouTube, small files, uploads start about 15–30 minutes after the chosen time). See [DEPLOYMENT](docs/DEPLOYMENT.md#hosted-demo-on-vercel) and [LIMITATIONS](docs/LIMITATIONS.md#hosted-demo-vercel--neon). |
+| **Hosted demo** | <https://signalspend-publishing-studio.vercel.app> — demo mode on Vercel + Neon (simulated YouTube, videos up to 50 MiB, uploads start about 15–30 minutes after the chosen time). See [DEPLOYMENT](docs/DEPLOYMENT.md#hosted-demo-on-vercel) and [LIMITATIONS](docs/LIMITATIONS.md#hosted-demo-vercel--neon). |
 | **Stack** | FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL 17 · Argon2id · Fernet · boto3 (R2) · httpx · Next.js 16 · React 19 · Playwright + axe |
-| **Tests** | 138 backend tests (real PostgreSQL) · 18 browser tests across desktop/tablet/mobile with axe (4 skipped by design) · smoke script. See [docs/TEST_EVIDENCE.md](docs/TEST_EVIDENCE.md). |
+| **Tests** | 143 backend tests (real PostgreSQL) · 18 browser tests across desktop/tablet/mobile with axe (4 skipped by design) · smoke script. See [docs/TEST_EVIDENCE.md](docs/TEST_EVIDENCE.md). |
 
 ![Dashboard after a completed upload](docs/screenshots/14-dashboard-after-publish.png)
 

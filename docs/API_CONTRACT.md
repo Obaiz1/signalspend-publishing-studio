@@ -14,7 +14,7 @@ The live OpenAPI schema is at `http://localhost:8004/docs` while the API runs.
 | Ownership | Another user's IDs answer **404** (not 403), so IDs cannot be probed |
 | Concurrency | `PATCH` on projects and schedules sends `version`; a stale version answers 409 `version_conflict` |
 | Idempotency | `POST /schedules` needs `Idempotency-Key` (≤ 80 chars). Same key + same body → same schedule; same key + different body → 409 `idempotency_key_reused` |
-| Rate limits | In-process, per API instance: registration `P4_REGISTER_PER_HOUR` (default 8/h per IP); login 30 per 5 min per IP and 8 per 5 min per IP + email; password change and account deletion 5 per 15 min per user. 429 `rate_limited` with `Retry-After`. Uploads are bounded by quotas instead (account bytes, photos per project, global storage guardrail) |
+| Rate limits | Shared by all API instances (PostgreSQL `rate_limit_hits`): registration `P4_REGISTER_PER_HOUR` (default 8/h per IP); login 30 per 5 min per IP and 8 per 5 min per IP + email; password change and account deletion 5 per 15 min per user. 429 `rate_limited` with `Retry-After`. Uploads are bounded by quotas instead (account bytes, photos per project, global storage guardrail) |
 | Time | Request: `local_time` (`YYYY-MM-DDTHH:MM`, no offset) + IANA `timezone` (+ `fold` 0/1 for repeated times). Response: ISO-8601 UTC |
 
 ## Public and health
@@ -54,8 +54,8 @@ The live OpenAPI schema is at `http://localhost:8004/docs` while the API runs.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/media/uploads/init` | `{project_id, kind: image|video|thumbnail, filename, mime, size, angle?, label?}` → 201 `{asset, upload: {url, method, headers, expires_at}}`. Checks type, size and account quota (reserved atomically): `quota_exceeded`, `image_limit`, `storage_guardrail` |
-| PUT | *(signed URL)* | Browser uploads the bytes directly: R2 presigned PUT (live) or `/media/blob/{token}` (demo) |
+| POST | `/media/uploads/init` | `{project_id, kind: image|video|thumbnail, filename, mime, size, angle?, label?}` → 201 `{asset, upload: {url, method, headers, part_size?}, expires_at}`. `part_size` appears only when the storage takes the file in parts (hosted demo, files above 4,000,000 bytes). Checks type, size and account quota (reserved atomically): `quota_exceeded`, `image_limit`, `storage_guardrail` |
+| PUT | *(signed URL)* | Browser uploads the bytes directly: R2 presigned PUT (live) or `/media/blob/{token}` (demo). With `part_size`: one PUT per part to the same URL with `Content-Range: bytes start-end/total` (parts aligned to `part_size`, retries replace the part); 400 `bad_range` if a part does not fit the upload, 413 if a body exceeds its range |
 | POST | `/media/uploads/{id}/complete` | Server HEADs the object, checks size (`upload_missing`, `size_mismatch`, `upload_expired`); images/thumbnails verified now (`ready`/`rejected`), videos → `verifying` (worker) |
 | POST | `/media/uploads/{id}/abort` | Releases the reservation |
 | GET | `/media?kind=&project_id=` | Library across projects |
@@ -63,7 +63,7 @@ The live OpenAPI schema is at `http://localhost:8004/docs` while the API runs.
 | GET | `/media/{id}` | `{asset, project_name, schedules[]}` |
 | PATCH | `/media/{id}` | `{angle?, label?}` |
 | DELETE | `/media/{id}` | 409 `asset_in_use` if an active schedule uses it |
-| GET | `/media/{id}/preview` | `{url, expires_at, mime}` — short-lived signed GET (supports HTTP Range for video) |
+| GET | `/media/{id}/preview` | `{url, expires_at, mime}` — short-lived signed GET (supports HTTP Range for video). Hosted demo: a range response carries at most 4,000,000 bytes (players request the rest), and a whole-file GET of a larger file returns 416 `range_required` |
 
 ## Channels (`/channels`)
 

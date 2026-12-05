@@ -167,7 +167,10 @@ def init_upload(
     signed = ctx.storage.presign_put(staging_key, mime, size, ctx.settings.signed_url_seconds)
     project.updated_at = now
     db.commit()
-    return asset, intent, {"url": signed.url, "method": signed.method, "headers": signed.headers}
+    upload = {"url": signed.url, "method": signed.method, "headers": signed.headers}
+    if signed.part_size and size > signed.part_size:
+        upload["part_size"] = signed.part_size  # PUT the file in parts, each with Content-Range
+    return asset, intent, upload
 
 
 def _intent(db: Session, asset: MediaAsset, *, lock: bool = True) -> UploadIntent | None:

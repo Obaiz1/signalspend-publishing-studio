@@ -15,6 +15,7 @@ merged). The only change on `main` is the hosted demo's scheduler workflow, whic
 | 7. QA | Playwright + axe at 3 sizes, isolation, responsive, keyboard, full journey with the browser closed; worker restart demos; smoke and seed scripts | Bugs found and fixed (below) |
 | 8. Docs and hand-off | This folder, README, deployment checklist, live-verification scripts | Live verification left to the owner |
 | 9. Hosted demo (authorised) | Serverless support: media in PostgreSQL (`blob_objects`, migration `0002`), inline video verification, bounded worker tick behind a secret, client IP from `x-real-ip`, UI notices for the periodic worker; bundle script; new Vercel project + new Neon database; GitHub Actions schedule on `main` | 138 backend tests pass; production smoke 13/13; full publish flow completed on production; GitHub-triggered tick succeeded |
+| 10. Hosted demo limits lifted | Uploads in 4 MB parts and range-capped previews (videos up to 50 MiB, `blob_parts`), rate limits shared in PostgreSQL (`rate_limit_hits`), migration `0003` (moves existing blobs), weekly keep-alive job against GitHub's 60-day pause, scripts client uploads in parts | 143 backend tests pass; 12 MB video uploaded, previewed and published on production; smoke 13/13; keep-alive run succeeded |
 
 ## Bugs found during QA and fixed
 

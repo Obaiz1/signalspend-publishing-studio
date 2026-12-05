@@ -46,7 +46,7 @@ template: `.env.example`). The ones an operator usually sets:
 | `P4_R2_ACCOUNT_ID` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_BUCKET` / `_ENDPOINT` | — | Required (endpoint optional) |
 | `P4_STORAGE_ORIGINS` | empty | Web **build** setting: the R2 endpoint origin, added to the CSP |
 | `P4_ALLOW_REAL_UPLOADS` | `false` (forced) | `true` to let the worker upload; otherwise jobs stop with "real uploads disabled" |
-| `P4_REGISTER_PER_HOUR` | 8 | Registrations per IP per hour (in-process limiter) |
+| `P4_REGISTER_PER_HOUR` | 8 | Registrations per IP per hour (shared limiter in PostgreSQL) |
 | `P4_WORKER_POLL_SECONDS` | 15 | How often an idle worker looks for due jobs |
 | `P4_LATE_GRACE_MINUTES` | 60 | After this, a late public job is held instead of published |
 | `P4_PUBLIC_STAGE_LEAD_MINUTES` | 30 | Lead time for YouTube-native release (`publish_at_time`) |
@@ -116,7 +116,7 @@ putting the new key first and keeping the old one until `youtube_connections.key
 | Option | Fits | Notes |
 |---|---|---|
 | **One VM** (any provider) with `compose.yaml` + a TLS reverse proxy (Caddy/nginx) in front of port 3004 | Simplest; recommended for a first deployment | Change port bindings, set HTTPS origins and a real DB password. API and worker on the same private network; keep 8004 and 5434 off the public internet |
-| Everything on Vercel + Neon, **demo mode only** | The hosted demo | See [Hosted demo on Vercel](#hosted-demo-on-vercel). Not for live mode: no always-on worker, 4.5 MB request limit, media in the database |
+| Everything on Vercel + Neon, **demo mode only** | The hosted demo | See [Hosted demo on Vercel](#hosted-demo-on-vercel). Not for live mode: no always-on worker, 4.5 MB per request (worked around with parts), media in the database |
 | Web on Vercel, API + worker on a container host, managed Postgres | Scales the web tier | The rewrite target (`P4_API_INTERNAL_URL`) must be reachable from Vercel; keep the worker always on; configure `FORWARDED_ALLOW_IPS` for the proxy addresses |
 
 `compose.yaml` is written for local use: every port is bound to `127.0.0.1`, and the frontend container has a fixed
@@ -135,7 +135,7 @@ database.
 | Database | Neon PostgreSQL `signalspend-publishing-db` (free plan, `us-east-1`), connected only to this project |
 | Web | Next.js, built from `project4/frontend` |
 | API | One Python function (`deploy/vercel/api/index.py`) serving FastAPI; `vercel.json` rewrites `/api/publishing/v1/*` to it |
-| Media | In the database (`blob_objects`, `P4_STORAGE_BACKEND=database`), served through the same signed URLs |
+| Media | In the database (`blob_objects` + `blob_parts`, `P4_STORAGE_BACKEND=database`), behind the same signed URLs. Files above 4,000,000 bytes are uploaded in parts of that size and played back in ranges of at most that size, which keeps every request and response under Vercel's 4.5 MB limit |
 | Worker | `POST /api/publishing/v1/internal/worker-tick`, protected by `P4_WORKER_TICK_SECRET`, called every 15 minutes by `.github/workflows/project4-worker-tick.yml` on `main`, plus a daily Vercel cron as a backstop. 15, not 5: each tick wakes the database, and a 5-minute tick would use up Neon's free compute allowance mid-month (LIMITATIONS) |
 
 **How a tick works** (`worker/tick.py`): heartbeat, maintenance, then run due jobs one at a time for up to
@@ -148,14 +148,17 @@ does not keep the database awake.
 **Settings on the Vercel project (production):** `P4_MODE=demo`; `P4_PUBLIC_ORIGIN` and `P4_API_ORIGIN` = the URL
 above; `P4_TOKEN_ENCRYPTION_KEYS`, `P4_SESSION_SECRET`, `P4_WORKER_TICK_SECRET` and `CRON_SECRET` (same value as
 the tick secret) generated once and stored as sensitive variables; `P4_STORAGE_BACKEND=database`,
-`P4_INLINE_VIDEO_VERIFY=true`, `P4_DATA_DIR=/tmp/p4`; limits `P4_MAX_VIDEO_BYTES=4000000`,
-`P4_MAX_IMAGE_BYTES=3000000`, `P4_MAX_THUMBNAIL_BYTES=2000000`, 40 MiB per account, 300 MiB in total;
+`P4_INLINE_VIDEO_VERIFY=true`, `P4_DATA_DIR=/tmp/p4`; limits `P4_MAX_VIDEO_BYTES=52428800` (50 MiB),
+`P4_MAX_IMAGE_BYTES=4000000`, `P4_MAX_THUMBNAIL_BYTES=2000000`, 100 MiB per account, 600 MiB in total;
+`P4_SIGNED_URL_SECONDS=1800` and `P4_UPLOAD_INTENT_MINUTES=30` (time to send a large file in parts);
 `P4_SIM_PROCESSING_SECONDS=10`, `P4_PROCESSING_POLL_SECONDS=10`, `P4_HEARTBEAT_STALE_SECONDS=2700`,
 `P4_PUBLIC_STAGE_LEAD_MINUTES=60`, `P4_WORKER_PERIOD_MINUTES=15`, `P4_CLIENT_IP_HEADER=x-real-ip`. The Neon
 integration adds `DATABASE_URL_UNPOOLED`, which `api/index.py` uses (the API needs a direct connection, not the
 pooler).
 
-**On GitHub:** repository variable `P4_WORKER_TICK_URL` (the tick URL) and secret `P4_WORKER_TICK_SECRET`.
+**On GitHub:** repository variable `P4_WORKER_TICK_URL` (the tick URL) and secret `P4_WORKER_TICK_SECRET`. The
+same workflow has a weekly `keepalive` job (Monday 05:41 UTC, or by hand with the `keepalive` input) that
+re-enables the workflow through the API, so GitHub's 60-day inactivity pause does not stop the schedule.
 
 ### Redeploying
 
@@ -164,8 +167,9 @@ pooler).
 python project4/scripts/build_vercel_bundle.py --out <new empty folder>
 cd <that folder>
 vercel link --yes --project signalspend-publishing-studio
-# 2. Migrations, if the release adds any: run from project4/backend with the direct URL, e.g. from `vercel env pull`
-#    (alembic reads the URL from P4_DATABASE_URL)
+# 2. Migrations, if the release adds any, BEFORE deploying: run `alembic upgrade head` from project4/backend with
+#    P4_DATABASE_URL set to DATABASE_URL_UNPOOLED (e.g. from `vercel env pull`; delete that file afterwards).
+#    If connecting stalls for ~30 s per attempt, the local IPv6 route is broken: add `hostaddr=<IPv4>` to the URL.
 # 3. Deploy
 vercel deploy --prod
 # 4. Check
@@ -201,7 +205,7 @@ and secret. Nothing else depends on them.
 - [ ] `scripts/r2_smoke.py` passed (owner)
 - [ ] `scripts/verify_live_youtube.py` passed with a private test video (owner), then `P4_ALLOW_REAL_UPLOADS=true`
 - [ ] Logs collected; alerts on readiness failures and on schedules stuck in `needs_review`
-- [ ] Read LIMITATIONS.md (in-process rate limiter, single-region, etc.)
+- [ ] Read LIMITATIONS.md (single region, demo-only hosted storage, etc.)
 
 ## Rollback
 

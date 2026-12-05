@@ -34,8 +34,8 @@ In **demo mode**, Google, YouTube and R2 are replaced by a simulated provider (s
 and worker agree) and by local HMAC-signed blob storage served by the API (`/media/blob/{token}`).
 
 **Hosted demo (serverless).** On Vercel there is no shared disk and no always-on process, so the same code runs
-with three switches: media bytes go to the `blob_objects` table behind the same signed URLs
-(`P4_STORAGE_BACKEND=database`), videos are verified inside the "complete" request (`P4_INLINE_VIDEO_VERIFY`),
+with three switches: media bytes go to PostgreSQL in 4 MB parts behind the same signed URLs, so uploads and
+previews fit the platform's request limit (`P4_STORAGE_BACKEND=database`), videos are verified inside the "complete" request (`P4_INLINE_VIDEO_VERIFY`),
 and the worker loop runs as a bounded tick (`worker/tick.py`) that a scheduler calls through
 `/internal/worker-tick` with a bearer secret. Claims, leases and fencing are unchanged, so overlapping ticks are
 safe. Details: DEPLOYMENT § Hosted demo on Vercel.

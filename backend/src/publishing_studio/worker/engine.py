@@ -33,6 +33,7 @@ from ..models import (
     OAuthState,
     PublishAttempt,
     PublishJob,
+    RateLimitHit,
     Schedule,
     UploadIntent,
     User,
@@ -920,4 +921,5 @@ class Worker:
                 expired += 1
             db.execute(delete(OAuthState).where(OAuthState.expires_at < now - timedelta(days=1)))
             db.execute(delete(UserSession).where(UserSession.expires_at < now - timedelta(days=30)))
+            db.execute(delete(RateLimitHit).where(RateLimitHit.at < now - timedelta(days=1)))
         return {"expired_intents": expired}

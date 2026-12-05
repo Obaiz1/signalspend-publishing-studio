@@ -188,7 +188,7 @@ def _cors(ctx: AppContext, request: Request) -> dict[str, str]:
         return {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Methods": "GET, PUT, HEAD",
-            "Access-Control-Allow-Headers": "Content-Type",
+            "Access-Control-Allow-Headers": "Content-Type, Content-Range",
             "Access-Control-Max-Age": "600",
             "Vary": "Origin",
         }
@@ -223,6 +223,9 @@ def _byte_range(header: str, size: int) -> tuple[int, int] | None:
 
 
 def _db_blob_response(store: DatabaseStorage, key: str, ctype: str, request: Request, headers: dict) -> Response:
+    """Serve a database-stored object. One response carries at most ``store.part_bytes`` (the platform's response
+    limit): a range is answered with up to that many bytes (players ask again for the rest, as with any server
+    that sends partial ranges), and a whole-object GET works only for objects that fit."""
     info = store.head(key)
     if info is None:
         raise NotFound("File")
@@ -234,12 +237,62 @@ def _db_blob_response(store: DatabaseStorage, key: str, ctype: str, request: Req
         if span is None:
             return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{info.size}"})
         start, end = span
+        end = min(end, start + store.part_bytes - 1)
         body = b"" if request.method == "HEAD" else store.read_range(key, start, end)
         return Response(body, status_code=206, media_type=ctype, headers={
             **base, "Content-Range": f"bytes {start}-{end}/{info.size}", "Content-Length": str(end - start + 1)})
     if request.method == "HEAD":
         return Response(status_code=200, media_type=ctype, headers={**base, "Content-Length": str(info.size)})
+    if info.size > store.part_bytes:
+        return JSONResponse({"code": "range_required", "message": "This file is served in byte ranges."},
+                            status_code=416, headers={**base, "Content-Range": f"bytes */{info.size}"})
     return Response(store.read_all(key, info.size), status_code=200, media_type=ctype, headers=base)
+
+
+def _content_range(header: str) -> tuple[int, int, int] | None:
+    """Parse a request ``Content-Range: bytes start-end/total``."""
+    unit, _, spec = header.strip().partition(" ")
+    span, _, total = spec.partition("/")
+    first, _, last = span.partition("-")
+    try:
+        start, end, size = int(first), int(last), int(total)
+    except ValueError:
+        return None
+    if unit.lower() != "bytes" or start < 0 or end < start or end >= size:
+        return None
+    return start, end, size
+
+
+async def _db_put(store: DatabaseStorage, claims: dict, request: Request, headers: dict) -> Response:
+    """Database store: either the whole body at once, or one part per request with
+    ``Content-Range: bytes start-end/total`` (parts aligned to ``store.part_bytes``, total = the signed size)."""
+    limit = int(claims["n"])
+    part = None
+    if request.headers.get("content-range"):
+        part = _content_range(request.headers["content-range"])
+        if (part is None or part[2] != limit or part[0] % store.part_bytes
+                or part[1] - part[0] + 1 != min(store.part_bytes, limit - part[0])):
+            return JSONResponse({"code": "bad_range", "message": "Content-Range does not match the upload."},
+                                status_code=400, headers=headers)
+        limit = part[1] - part[0] + 1
+    buf = bytearray()
+    try:
+        async for chunk in request.stream():
+            buf += chunk
+            if len(buf) > limit:
+                return JSONResponse({"code": "too_large", "message": "Body exceeds the signed size."},
+                                    status_code=413, headers=headers)
+    except ClientDisconnect:
+        return JSONResponse({"code": "interrupted", "message": "Upload interrupted."}, status_code=400,
+                            headers=headers)
+    if part is None:
+        await run_in_threadpool(store.put_bytes, claims["k"], bytes(buf), claims["ct"])
+    else:
+        if len(buf) != limit:
+            return JSONResponse({"code": "bad_range", "message": "Part is shorter than its Content-Range."},
+                                status_code=400, headers=headers)
+        await run_in_threadpool(store.put_part, claims["k"], part[0], bytes(buf), claims["ct"])
+    return Response(status_code=200, headers={**headers, "ETag": '"db"'})
 
 
 @router.options("/media/blob/{token}", include_in_schema=False)
@@ -264,18 +317,7 @@ async def blob_put(token: str, request: Request, ctx: AppContext = Depends(get_c
                             status_code=403, headers=headers)
     limit = int(claims["n"])
     if isinstance(store, DatabaseStorage):
-        buf = bytearray()
-        try:
-            async for chunk in request.stream():
-                buf += chunk
-                if len(buf) > limit:
-                    return JSONResponse({"code": "too_large", "message": "Body exceeds the signed size."},
-                                        status_code=413, headers=headers)
-        except ClientDisconnect:
-            return JSONResponse({"code": "interrupted", "message": "Upload interrupted."}, status_code=400,
-                                headers=headers)
-        await run_in_threadpool(store.put_bytes, claims["k"], bytes(buf), claims["ct"])
-        return Response(status_code=200, headers={**headers, "ETag": '"db"'})
+        return await _db_put(store, claims, request, headers)
     path = store.open_file(claims["k"])
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + f".{uuid.uuid4().hex[:8]}.part")

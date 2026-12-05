@@ -5,12 +5,14 @@
 * ``LocalStorage`` — demo only. A private directory plus HMAC-signed, expiring blob URLs served by the
   API's demo blob endpoint. Same contract, so the rest of the system cannot tell the difference.
 * ``DatabaseStorage`` — demo only, for serverless hosting (no shared disk between function instances): the
-  same signed blob URLs, with the bytes kept in a PostgreSQL table. Small files only.
+  same signed blob URLs, with the bytes kept in PostgreSQL in 4 MB parts, uploaded and served in pieces that fit
+  the platform's request and response limits.
 """
 
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import re
@@ -45,6 +47,8 @@ class SignedRequest:
     method: str
     headers: dict[str, str]
     expires_at: float
+    # Set when the target accepts the body in parts of this many bytes (one PUT per part with Content-Range).
+    part_size: int | None = None
 
 
 def check_key(key: str) -> str:
@@ -187,24 +191,57 @@ class LocalStorage(SignedBlobs):
 
 
 # ------------------------------------------------------------------------- PostgreSQL (demo, serverless)
+# Bytes per stored part, and the most one blob request or response carries. Serverless platforms cap request and
+# response bodies (Vercel: 4.5 MB), so browsers upload larger files in parts of this size and previews are served
+# as byte ranges of at most this size. Fixed: stored objects are laid out in parts of exactly this size.
+DB_PART_BYTES = 4_000_000
+
+
 class DatabaseStorage(SignedBlobs):
-    """Demo media in the ``blob_objects`` table, for hosts whose function instances share no disk.
-    Each call uses its own short transaction, like a request to an object store would."""
+    """Demo media in PostgreSQL (``blob_objects`` + ``blob_parts``), for hosts whose function instances share no
+    disk. Objects are stored in parts of ``DB_PART_BYTES`` addressed by offset. Each call uses its own short
+    transaction, like a request to an object store would."""
 
     kind = "database"
+    part_bytes = DB_PART_BYTES
 
     def __init__(self, engine, secret: str, base_url: str, clock=time.time):
         super().__init__(secret, base_url, clock)
         self._engine = engine
 
+    def presign_put(self, key: str, content_type: str, size: int, expires: int) -> SignedRequest:
+        signed = super().presign_put(key, content_type, size, expires)
+        return SignedRequest(signed.url, signed.method, signed.headers, signed.expires_at, part_size=self.part_bytes)
+
+    # ---------------------------------------------------------------------------------------- writes
+    def _upsert_object(self, conn, key: str, content_type: str) -> None:
+        conn.execute(text(
+            "INSERT INTO blob_objects (key, content_type) VALUES (:k, :ct) "
+            "ON CONFLICT (key) DO UPDATE SET content_type = EXCLUDED.content_type"),
+            {"k": key, "ct": content_type or ""})
+
     def put_bytes(self, key: str, data: bytes, content_type: str) -> None:
+        """Replace the whole object."""
         check_key(key)
         with self._engine.begin() as conn:
+            self._upsert_object(conn, key, content_type)
+            conn.execute(text("DELETE FROM blob_parts WHERE key = :k"), {"k": key})
+            for offset in range(0, len(data), self.part_bytes):
+                piece = data[offset:offset + self.part_bytes]
+                conn.execute(text("INSERT INTO blob_parts (key, offset_bytes, size_bytes, data) "
+                                  "VALUES (:k, :o, :n, :d)"), {"k": key, "o": offset, "n": len(piece), "d": piece})
+
+    def put_part(self, key: str, offset: int, data: bytes, content_type: str) -> None:
+        """Write one part of a multi-request upload (idempotent: a retried part replaces itself)."""
+        check_key(key)
+        if offset < 0 or offset % self.part_bytes or len(data) > self.part_bytes:
+            raise ValueError("misaligned part")
+        with self._engine.begin() as conn:
+            self._upsert_object(conn, key, content_type)
             conn.execute(text(
-                "INSERT INTO blob_objects (key, content_type, size_bytes, data) VALUES (:k, :ct, :n, :d) "
-                "ON CONFLICT (key) DO UPDATE SET content_type = EXCLUDED.content_type, "
-                "size_bytes = EXCLUDED.size_bytes, data = EXCLUDED.data, created_at = now()"),
-                {"k": key, "ct": content_type or "", "n": len(data), "d": data})
+                "INSERT INTO blob_parts (key, offset_bytes, size_bytes, data) VALUES (:k, :o, :n, :d) "
+                "ON CONFLICT (key, offset_bytes) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, data = EXCLUDED.data"),
+                {"k": key, "o": offset, "n": len(data), "d": data})
 
     def write_stream(self, key: str, chunks, max_bytes: int, content_type: str = "") -> int:
         buf = bytearray()
@@ -215,56 +252,77 @@ class DatabaseStorage(SignedBlobs):
         self.put_bytes(key, bytes(buf), content_type)
         return len(buf)
 
+    # ----------------------------------------------------------------------------------------- reads
     def head(self, key: str) -> ObjectInfo | None:
+        """Size is the sum of the stored parts, so an unfinished multi-part upload reports what has arrived."""
         check_key(key)
         with self._engine.connect() as conn:
-            row = conn.execute(text("SELECT size_bytes, content_type FROM blob_objects WHERE key = :k"),
-                               {"k": key}).first()
-        return ObjectInfo(int(row[0]), row[1] or None, None) if row else None
+            row = conn.execute(text(
+                "SELECT o.content_type, COALESCE((SELECT sum(size_bytes) FROM blob_parts p WHERE p.key = o.key), 0) "
+                "FROM blob_objects o WHERE o.key = :k"), {"k": key}).first()
+        return ObjectInfo(int(row[1]), row[0] or None, None) if row else None
 
-    def read_all(self, key: str, max_bytes: int) -> bytes:
-        check_key(key)
-        with self._engine.connect() as conn:
-            row = conn.execute(text("SELECT size_bytes, data FROM blob_objects WHERE key = :k"), {"k": key}).first()
-        if row is None:
-            raise StorageError("object not found")
-        if int(row[0]) > max_bytes:
-            raise OverflowError("object exceeds limit")
-        return bytes(row[1])
-
-    def download_to(self, key: str, out: BinaryIO, max_bytes: int) -> int:
-        data = self.read_all(key, max_bytes)
-        out.write(data)
-        return len(data)
+    def _parts(self, conn, key: str, start: int, end_inclusive: int):
+        """(offset, bytes) of the stored parts overlapping [start, end], trimmed to the range in SQL."""
+        return conn.execute(text(
+            "SELECT offset_bytes, substring(data FROM (GREATEST(:s - offset_bytes, 0) + 1)::int "
+            "FOR (LEAST(:e, offset_bytes + size_bytes - 1) - GREATEST(:s, offset_bytes) + 1)::int) "
+            "FROM blob_parts WHERE key = :k AND offset_bytes <= :e AND offset_bytes + size_bytes > :s "
+            "ORDER BY offset_bytes"), {"k": key, "s": start, "e": end_inclusive}).all()
 
     def read_range(self, key: str, start: int, end_inclusive: int) -> bytes:
         check_key(key)
         if start < 0 or end_inclusive < start:
             raise ValueError("invalid range")
         with self._engine.connect() as conn:
-            row = conn.execute(text("SELECT substring(data FROM :s FOR :n) FROM blob_objects WHERE key = :k"),
-                               {"k": key, "s": start + 1, "n": end_inclusive - start + 1}).first()
-        if row is None:
-            raise StorageError("object not found")
-        return bytes(row[0])
+            exists = conn.execute(text("SELECT 1 FROM blob_objects WHERE key = :k"), {"k": key}).first()
+            if exists is None:
+                raise StorageError("object not found")
+            return b"".join(bytes(row[1]) for row in self._parts(conn, key, start, end_inclusive))
 
+    def download_to(self, key: str, out: BinaryIO, max_bytes: int) -> int:
+        """Stream the object part by part (bounded memory)."""
+        info = self.head(key)
+        if info is None:
+            raise StorageError("object not found")
+        if info.size > max_bytes:
+            raise OverflowError("object exceeds limit")
+        written = 0
+        while written < info.size:
+            piece = self.read_range(key, written, min(info.size, written + self.part_bytes) - 1)
+            if not piece:
+                raise StorageError("object is incomplete")
+            out.write(piece)
+            written += len(piece)
+        return written
+
+    def read_all(self, key: str, max_bytes: int) -> bytes:
+        buf = io.BytesIO()
+        self.download_to(key, buf, max_bytes)
+        return buf.getvalue()
+
+    # ------------------------------------------------------------------------------------ copy/delete
     def copy(self, src: str, dst: str) -> None:
+        """Server-side copy: the bytes never leave the database."""
         check_key(src)
         check_key(dst)
         with self._engine.begin() as conn:
             done = conn.execute(text(
-                "INSERT INTO blob_objects (key, content_type, size_bytes, data) "
-                "SELECT :dst, content_type, size_bytes, data FROM blob_objects WHERE key = :src "
-                "ON CONFLICT (key) DO UPDATE SET content_type = EXCLUDED.content_type, "
-                "size_bytes = EXCLUDED.size_bytes, data = EXCLUDED.data, created_at = now()"),
+                "INSERT INTO blob_objects (key, content_type) SELECT :dst, content_type FROM blob_objects "
+                "WHERE key = :src ON CONFLICT (key) DO UPDATE SET content_type = EXCLUDED.content_type"),
                 {"src": src, "dst": dst}).rowcount
-        if not done:
-            raise StorageError("object not found")
+            if not done:
+                raise StorageError("object not found")
+            conn.execute(text("DELETE FROM blob_parts WHERE key = :dst"), {"dst": dst})
+            conn.execute(text(
+                "INSERT INTO blob_parts (key, offset_bytes, size_bytes, data) "
+                "SELECT :dst, offset_bytes, size_bytes, data FROM blob_parts WHERE key = :src"),
+                {"src": src, "dst": dst})
 
     def delete(self, key: str) -> None:
         check_key(key)
         with self._engine.begin() as conn:
-            conn.execute(text("DELETE FROM blob_objects WHERE key = :k"), {"k": key})
+            conn.execute(text("DELETE FROM blob_objects WHERE key = :k"), {"k": key})  # parts cascade
 
 
 # ---------------------------------------------------------------------------------- Cloudflare R2

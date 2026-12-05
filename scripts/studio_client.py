@@ -99,7 +99,14 @@ class Studio:
         init = self.post("/media/uploads/init", {"project_id": project_id, "kind": kind, "filename": file.name,
                                                  "mime": mime, "size": len(data), "angle": angle, "label": label or ""})
         up = init["upload"]
-        self.call(up.get("method", "PUT"), up["url"], raw=data, headers=up.get("headers") or {})
+        part = up.get("part_size")
+        if part and len(data) > part:  # the host takes large files in parts (one request per part)
+            for start in range(0, len(data), part):
+                end = min(len(data), start + part) - 1
+                self.call("PUT", up["url"], raw=data[start:end + 1],
+                          headers={**(up.get("headers") or {}), "Content-Range": f"bytes {start}-{end}/{len(data)}"})
+        else:
+            self.call(up.get("method", "PUT"), up["url"], raw=data, headers=up.get("headers") or {})
         return self.post(f"/media/uploads/{init['asset']['id']}/complete")
 
     def wait_ready(self, asset_id: str, timeout: float = 120) -> dict:

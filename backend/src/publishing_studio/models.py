@@ -17,6 +17,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -344,14 +345,34 @@ class WorkerHeartbeat(Base):
 
 # ---------------------------------------------------------- demo media for serverless hosting
 class BlobObject(Base):
-    """Bytes of demo media when ``P4_STORAGE_BACKEND=database`` (see ``media.storage.DatabaseStorage``)."""
+    """A demo media object when ``P4_STORAGE_BACKEND=database`` (see ``media.storage.DatabaseStorage``).
+    The bytes are in ``blob_parts``."""
 
     __tablename__ = "blob_objects"
     key: Mapped[str] = mapped_column(String(400), primary_key=True)
     content_type: Mapped[str] = mapped_column(String(64), server_default="")
-    size_bytes: Mapped[int] = mapped_column(BigInteger)
-    data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
+
+
+class BlobPart(Base):
+    """Up to 4,000,000 bytes of a ``BlobObject``, starting at ``offset_bytes``."""
+
+    __tablename__ = "blob_parts"
+    key: Mapped[str] = mapped_column(String(400), ForeignKey("blob_objects.key", ondelete="CASCADE"),
+                                     primary_key=True)
+    offset_bytes: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+# ------------------------------------------------------------------------------ shared rate limits
+class RateLimitHit(Base):
+    """One counted attempt. ``key_hash`` is SHA-256 of the limiter key (keys can contain an email address)."""
+
+    __tablename__ = "rate_limit_hits"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    key_hash: Mapped[str] = mapped_column(String(64))
+    at: Mapped[datetime] = mapped_column(TS)
 
 
 # ---------------------------------------------------------------- simulated provider (demo only)
