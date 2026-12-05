@@ -133,10 +133,10 @@ database.
 | URL | <https://signalspend-publishing-studio.vercel.app> |
 | Vercel project | `signalspend-publishing-studio` (Hobby). The existing `signalspend-ai` project is not touched |
 | Database | Neon PostgreSQL `signalspend-publishing-db` (free plan, `us-east-1`), connected only to this project |
-| Web | Next.js, built from `project4/frontend` |
+| Web | Next.js, built from `frontend/` |
 | API | One Python function (`deploy/vercel/api/index.py`) serving FastAPI; `vercel.json` rewrites `/api/publishing/v1/*` to it |
 | Media | In the database (`blob_objects` + `blob_parts`, `P4_STORAGE_BACKEND=database`), behind the same signed URLs. Files above 4,000,000 bytes are uploaded in parts of that size and played back in ranges of at most that size, which keeps every request and response under Vercel's 4.5 MB limit |
-| Worker | `POST /api/publishing/v1/internal/worker-tick`, protected by `P4_WORKER_TICK_SECRET`, called every 15 minutes by `.github/workflows/project4-worker-tick.yml` on `main`, plus a daily Vercel cron as a backstop. 15, not 5: each tick wakes the database, and a 5-minute tick would use up Neon's free compute allowance mid-month (LIMITATIONS) |
+| Worker | `POST /api/publishing/v1/internal/worker-tick`, protected by `P4_WORKER_TICK_SECRET`, called every 15 minutes by `.github/workflows/project4-worker-tick.yml` on `main` of [Obaiz1/signalspend-ai](https://github.com/Obaiz1/signalspend-ai/blob/main/.github/workflows/project4-worker-tick.yml) (copy: `deploy/github/project4-worker-tick.yml`), plus a daily Vercel cron as a backstop. 15, not 5: each tick wakes the database, and a 5-minute tick would use up Neon's free compute allowance mid-month (LIMITATIONS) |
 
 **How a tick works** (`worker/tick.py`): heartbeat, maintenance, then run due jobs one at a time for up to
 `P4_WORKER_TICK_BUDGET_SECONDS` (240 s, below the 300 s function limit). If the next job comes due within the
@@ -164,22 +164,22 @@ re-enables the workflow through the API, so GitHub's 60-day inactivity pause doe
 
 ```bash
 # 1. Assemble a plain folder outside the repository (OneDrive placeholders confuse the Vercel CLI)
-python project4/scripts/build_vercel_bundle.py --out <new empty folder>
+python scripts/build_vercel_bundle.py --out <new empty folder>
 cd <that folder>
 vercel link --yes --project signalspend-publishing-studio
-# 2. Migrations, if the release adds any, BEFORE deploying: run `alembic upgrade head` from project4/backend with
+# 2. Migrations, if the release adds any, BEFORE deploying: run `alembic upgrade head` from backend/ with
 #    P4_DATABASE_URL set to DATABASE_URL_UNPOOLED (e.g. from `vercel env pull`; delete that file afterwards).
 #    If connecting stalls for ~30 s per attempt, the local IPv6 route is broken: add `hostaddr=<IPv4>` to the URL.
 # 3. Deploy
 vercel deploy --prod
 # 4. Check
-python project4/scripts/smoke.py --base https://signalspend-publishing-studio.vercel.app
+python scripts/smoke.py --base https://signalspend-publishing-studio.vercel.app
 ```
 
 ### Taking it down
 
 Delete the Vercel project `signalspend-publishing-studio` and the Neon resource `signalspend-publishing-db` in
-the Vercel dashboard, then delete `.github/workflows/project4-worker-tick.yml` from `main` and the GitHub variable
+the Vercel dashboard, then delete `.github/workflows/project4-worker-tick.yml` from `main` of Obaiz1/signalspend-ai and the GitHub variable
 and secret. Nothing else depends on them.
 
 ## Live verification (owner only, each step needs explicit approval)
@@ -209,8 +209,9 @@ and secret. Nothing else depends on them.
 
 ## Rollback
 
-- **Project 4 code:** it lives only in `project4/` on branch `feat/project4-video-publishing`. To remove it, do not
-  merge the branch, or revert its commits (`git revert <sha>…`). The existing SignalSpend app does not depend on it.
+- **Project 4 code:** this repository; in SignalSpend it lives only in `project4/` on branch
+  `feat/project4-video-publishing`. To remove it there, do not merge the branch, or revert its commits
+  (`git revert <sha>…`). The existing SignalSpend app does not depend on it.
 - **A running deployment:** stop the worker first (it finishes the current step), then the API and web. Already
   uploaded videos stay on the users' channels; armed YouTube-native releases will still go public at their time
   unless cancelled in the app (worker running) or in YouTube Studio.

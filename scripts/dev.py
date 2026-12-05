@@ -8,7 +8,7 @@
 
 Open http://localhost:3004 (use "localhost", not 127.0.0.1: the API checks the Origin header against
 P4_PUBLIC_ORIGIN). Everything runs in demo mode: no Google, no R2, no external calls.
-For the containerised stack use `docker compose up --build` from project4/ instead.
+For the containerised stack use `docker compose up --build` from the repository root instead.
 """
 
 from __future__ import annotations

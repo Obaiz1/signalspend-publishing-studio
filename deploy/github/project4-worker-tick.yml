@@ -1,0 +1,58 @@
+# Wakes the publishing worker of the Project 4 hosted demo (SignalSpend Publishing Studio on Vercel), which
+# has no always-on process. Each run calls a protected endpoint that does one bounded round of work.
+# Scheduled workflows run only from the default branch, and GitHub may delay or skip them under load.
+# Every 15 minutes, not 5: each call wakes the free Neon database, which sleeps after 5 idle minutes and has a
+# monthly compute allowance that a 5-minute schedule would use up (project4/docs/LIMITATIONS.md).
+# GitHub disables scheduled workflows after 60 days without repository activity; the weekly keep-alive job
+# re-enables this workflow through the API (the method keepalive actions use) so the schedule keeps running.
+# Setup: repository variable P4_WORKER_TICK_URL and secret P4_WORKER_TICK_SECRET (same value as on Vercel).
+name: Project 4 worker tick
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+    - cron: "41 5 * * 1" # weekly keep-alive (Monday 05:41 UTC)
+  workflow_dispatch:
+    inputs:
+      keepalive:
+        description: Also run the keep-alive job
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: project4-worker-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Call the worker tick endpoint
+        env:
+          TICK_URL: ${{ vars.P4_WORKER_TICK_URL }}
+          TICK_SECRET: ${{ secrets.P4_WORKER_TICK_SECRET }}
+        run: |
+          if [ -z "$TICK_URL" ] || [ -z "$TICK_SECRET" ]; then
+            echo "P4_WORKER_TICK_URL or P4_WORKER_TICK_SECRET is not set; nothing to do."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error --max-time 320 --retry 2 --retry-delay 15 \
+            -X POST -H "Authorization: Bearer ${TICK_SECRET}" "$TICK_URL"
+          echo
+
+  keepalive:
+    if: github.event.schedule == '41 5 * * 1' || inputs.keepalive
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow so its schedule is not paused for inactivity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/project4-worker-tick.yml/enable"
+          echo "Workflow enabled."

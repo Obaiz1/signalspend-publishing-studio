@@ -41,7 +41,7 @@ owner authorised; it uses the free Vercel Hobby and Neon plans.
 - **The schedule list reads all of a user's schedules in the requested range** and filters the derived status
   group in Python before counting the limit. Fine for hundreds of schedules per user; a very large account would
   need the group stored as a column and filtered in SQL.
-- **Demo storage is local disk** (`project4/.data/`), or the database on the hosted demo. Both are for demos and tests only.
+- **Demo storage is local disk** (`.data/` at the repository root), or the database on the hosted demo. Both are for demos and tests only.
 - **Single time source:** schedules depend on the server clock; hosts must run NTP.
 - **Late public releases are held, not published** after `P4_LATE_GRACE_MINUTES` (60). This is intentional, but it
   means a long worker outage needs the user to reschedule.

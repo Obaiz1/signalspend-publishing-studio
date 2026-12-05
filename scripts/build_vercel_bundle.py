@@ -1,6 +1,6 @@
 """Assemble a plain, self-contained folder that the Vercel CLI can deploy as the hosted demo.
 
-    python project4/scripts/build_vercel_bundle.py --out <empty folder outside OneDrive>
+    python scripts/build_vercel_bundle.py --out <empty folder outside OneDrive>
 
 The folder holds the Next.js frontend, the Vercel function and config from deploy/vercel/, and a copy of the
 backend package under .backend/src. Files are copied byte for byte into ordinary files, which also avoids

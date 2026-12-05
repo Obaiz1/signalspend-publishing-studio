@@ -18,3 +18,4 @@ frontend/next-env.d.ts
 scripts/.sample-media/
 *.log
 *.dump
+.vercel/

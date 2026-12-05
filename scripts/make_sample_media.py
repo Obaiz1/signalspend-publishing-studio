@@ -1,6 +1,6 @@
 """Generate clearly-synthetic sample media for demos and browser tests (no real product, person or brand).
 
-Writes to project4/scripts/.sample-media/ (git-ignored):
+Writes to scripts/.sample-media/ (git-ignored):
   front.png back.png left.png right.png top.png detail.png  in-use.jpg   (1200x900 product "photos")
   thumbnail.jpg                                                          (1280x720 custom thumbnail)
   product-demo.mp4                                                       (1280x720 H.264 + AAC, ~8 s)

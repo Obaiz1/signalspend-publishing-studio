@@ -8,7 +8,7 @@ Requirements (all of them):
   * the bucket owner's approval to write a test object
   * typing the bucket name when asked (or --yes-i-own-this-bucket <name> for unattended use by the owner)
 
-Run from project4/:   backend/.venv/Scripts/python scripts/r2_smoke.py      (Windows)
+Run from the repository root:   backend/.venv/Scripts/python scripts/r2_smoke.py      (Windows)
                        backend/.venv/bin/python scripts/r2_smoke.py          (macOS/Linux)
 Until this has been run with real credentials, R2 is reported as: BLOCKED — live integration not verified.
 """

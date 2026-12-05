@@ -5,16 +5,24 @@ from several angles, hands a brief to any external video tool, uploads the finis
 channel with Google OAuth 2.0 and schedules the upload. A durable background worker uploads it at the chosen time
 **with the browser closed**, then reports the real result.
 
-This folder is a self-contained app inside the SignalSpend repository. It does not import, change or depend on
-the existing SignalSpend `frontend/` or `backend/`. It uses its own ports (web 3004, API 8004, Postgres 5434),
-dependencies and lock files.
+**Live demo:** <https://signalspend-publishing-studio.vercel.app> (demo mode: simulated YouTube, no real uploads) ·
+**Project report:** [REPORT.md](REPORT.md) · **All documents:** [docs/](docs/)
+
+This repository is the standalone home of Project 4 of SignalSpend AI. It was built in the
+[SignalSpend repository](https://github.com/Obaiz1/signalspend-ai/tree/feat/project4-video-publishing/project4) (folder `project4/`, branch `feat/project4-video-publishing`), and its full commit
+history is kept here. Paths in older documents and commit messages that start with `project4/` refer to that
+folder, which is the root of this repository. The app does not depend on the rest of SignalSpend; it uses its own
+ports (web 3004, API 8004, Postgres 5434), dependencies and lock files.
 
 | | |
 |---|---|
+| **Report** | [REPORT.md](REPORT.md) — what was built, requirement status, test results, deployment and limits in one page |
 | **Status** | Demo mode is fully working end to end and tested. Live Google/YouTube and Cloudflare R2 adapters are implemented and tested against fakes, but **BLOCKED — live integration not verified** (no credentials or owner approval were available). |
 | **Hosted demo** | <https://signalspend-publishing-studio.vercel.app> — demo mode on Vercel + Neon (simulated YouTube, videos up to 50 MiB, uploads start about 15–30 minutes after the chosen time). See [DEPLOYMENT](docs/DEPLOYMENT.md#hosted-demo-on-vercel) and [LIMITATIONS](docs/LIMITATIONS.md#hosted-demo-vercel--neon). |
 | **Stack** | FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL 17 · Argon2id · Fernet · boto3 (R2) · httpx · Next.js 16 · React 19 · Playwright + axe |
 | **Tests** | 143 backend tests (real PostgreSQL) · 18 browser tests across desktop/tablet/mobile with axe (4 skipped by design) · smoke script. See [docs/TEST_EVIDENCE.md](docs/TEST_EVIDENCE.md). |
+
+![The hosted demo's landing page](docs/screenshots/hosted-landing.png)
 
 ![Dashboard after a completed upload](docs/screenshots/14-dashboard-after-publish.png)
 
@@ -42,7 +50,8 @@ every result is labelled SIMULATED (IDs start with `SIM-` and never link to yout
 ### Option A — Docker Compose
 
 ```bash
-cd project4
+git clone https://github.com/Obaiz1/signalspend-publishing-studio.git
+cd signalspend-publishing-studio
 cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 docker compose up --build
 ```
@@ -53,7 +62,7 @@ If you already run the dev Postgres container on port 5434, stop it first (`dock
 ### Option B — local processes (Python 3.12, Node 20.9+, Docker for Postgres)
 
 ```bash
-cd project4
+cd signalspend-publishing-studio
 python scripts/dev.py setup     # venv from the lock file, npm ci, sample media
 python scripts/dev.py db        # Postgres 17 on 127.0.0.1:5434 (dev-only credentials)
 python scripts/dev.py migrate   # alembic upgrade head
@@ -76,9 +85,9 @@ needs `P4_ALLOW_REAL_UPLOADS=true` *and* the owner running the interactive check
 ## Tests
 
 ```bash
-cd project4/backend && .venv/Scripts/python -m pytest -q && .venv/Scripts/python -m ruff check .   # macOS/Linux: .venv/bin/python
-cd project4/frontend && npm run check && npm run build
-cd project4/frontend && npx playwright test        # needs the demo stack running (Microsoft Edge channel)
+cd backend && .venv/Scripts/python -m pytest -q && .venv/Scripts/python -m ruff check .   # macOS/Linux: .venv/bin/python
+cd frontend && npm run check && npm run build
+cd frontend && npx playwright test        # needs the demo stack running (Microsoft Edge channel)
 ```
 
 The browser tests need the demo stack running with a raised registration limit (`P4_REGISTER_PER_HOUR=500`),
@@ -89,7 +98,8 @@ OneDrive's placeholder files and Docker cannot build from them; see [LIMITATIONS
 
 | Document | Contents |
 |---|---|
-| [SOURCE_AUDIT](docs/SOURCE_AUDIT.md) | What was inspected in this repository and the baseline before changes |
+| [REPORT](REPORT.md) | Project report: summary, live demo, requirement status, results, limits |
+| [SOURCE_AUDIT](docs/SOURCE_AUDIT.md) | What was inspected in the SignalSpend repository and its baseline before Project 4 |
 | [RESEARCH](docs/RESEARCH.md) | Provider facts (checked 2026-12-05), reference projects, licences, reuse decisions |
 | [REQUIREMENTS_TRACEABILITY](docs/REQUIREMENTS_TRACEABILITY.md) | R01–R10 → code → tests → status |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Components, data model, sequences and the schedule state machine (Mermaid) |
@@ -97,7 +107,7 @@ OneDrive's placeholder files and Docker cannot build from them; see [LIMITATIONS
 | [DESIGN_SYSTEM](docs/DESIGN_SYSTEM.md) · [UI_JOURNEYS](docs/UI_JOURNEYS.md) | Tokens, components, accessibility rules, user journeys |
 | [API_CONTRACT](docs/API_CONTRACT.md) · [DATA_DICTIONARY](docs/DATA_DICTIONARY.md) | HTTP API and database tables |
 | [SECURITY_PRIVACY](docs/SECURITY_PRIVACY.md) | Threat model, controls, data retention and deletion |
-| [DEPLOYMENT](docs/DEPLOYMENT.md) | Google Cloud and R2 setup, hosting options, costs, rollback |
+| [DEPLOYMENT](docs/DEPLOYMENT.md) | Google Cloud and R2 setup, hosting options, the hosted demo on Vercel, rollback |
 | [TEST_EVIDENCE](docs/TEST_EVIDENCE.md) | Commands run and their actual results |
 | [LIMITATIONS](docs/LIMITATIONS.md) | Known limits and what is not verified |
 | [DEMO_SCRIPT](docs/DEMO_SCRIPT.md) · [PROGRESS](docs/PROGRESS.md) | Walkthrough for a live demo · build log |

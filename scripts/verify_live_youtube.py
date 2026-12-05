@@ -14,7 +14,7 @@ This consumes one call from the project's videos.insert quota (a dedicated bucke
 Until this has been run by the owner, YouTube publishing is reported as:
 BLOCKED — live integration not verified.
 
-Usage (from project4/):  python scripts/verify_live_youtube.py [--base http://localhost:3004] --email you@yourdomain
+Usage (from the repository root):  python scripts/verify_live_youtube.py [--base http://localhost:3004] --email you@yourdomain
 """
 
 from __future__ import annotations
