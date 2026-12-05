@@ -26,6 +26,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=9,<10", "ruff>=0.17,<0.18"]
+# Only for scripts/make_sample_media.py (bundles an ffmpeg binary to render the demo MP4).
+samples = ["imageio-ffmpeg>=0.6"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

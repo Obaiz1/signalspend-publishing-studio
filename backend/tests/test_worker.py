@@ -230,6 +230,21 @@ def test_interrupted_uploads_reconcile_without_duplicates(world, ctx, clock, fau
     assert event in [e["type"] for e in api.get(f"/schedules/{s['id']}/events").json()["events"]]
 
 
+def test_network_drop_on_a_single_chunk_upload_resumes_from_zero(user, ctx, clock):
+    """Found in the browser demo: a file smaller than one chunk never triggered the drop, so nothing was resumed."""
+    p = user.project()
+    small = ready_video(user, p["id"], ctx, size=120_000)  # one (final) chunk
+    ch = user.connect_demo_channel()
+    s = create(user, p, small, ch, demo_fault="network_drop")
+    clock.set(T10)
+    drive(ctx, clock, Worker(ctx, "w"), state_is(ctx, s["id"], "completed"))
+    assert len(videos(ctx)) == 1
+    with ctx.factory() as db:
+        session = db.scalars(select(SimUploadSession).where(SimUploadSession.fault == "network_drop")).one()
+        assert session.fault_fired and session.received == session.total
+    assert "schedule.upload_resumed" in [e["type"] for e in user.get(f"/schedules/{s['id']}/events").json()["events"]]
+
+
 def test_ambiguous_upload_held_for_review_then_linked(world, ctx, clock):
     api, p, video, ch = world
     s = create(api, p, video, ch, demo_fault="ambiguous_final")

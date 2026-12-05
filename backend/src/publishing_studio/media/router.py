@@ -103,8 +103,10 @@ def usage(principal: Principal = Depends(current_user), db: Session = Depends(ge
 def get_media(asset_id: uuid.UUID, principal: Principal = Depends(current_user), db: Session = Depends(get_db)):
     asset = service.owned_asset(db, principal.id, asset_id)
     schedules = service.referencing_schedules(db, asset)
+    project = db.get(Project, asset.project_id)
     return {
         "asset": AssetOut.model_validate(asset),
+        "project_name": project.name if project else None,
         "schedules": [
             {"id": s.id, "title": s.title, "state": s.state, "scheduled_at_utc": s.scheduled_at_utc,
              "role": "video" if s.video_id == asset.id else "thumbnail"}

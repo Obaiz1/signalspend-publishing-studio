@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     sim_processing_seconds: float = Field(default=20, ge=0, le=600)
 
     allow_real_uploads: bool = False
+    # Registrations per client IP per hour (raise only for local end-to-end test runs).
+    register_per_hour: int = Field(default=8, ge=1, le=1000)
     default_timezone: str = "Asia/Karachi"
     # Demo-only: lets the composer inject a simulated provider fault to demonstrate retries/failures.
     demo_fault_injection: bool = True

@@ -34,6 +34,9 @@ DEMO_CHANNELS = {
     "product-lab": "Demo Product Lab",
     "studio-two": "Demo Studio Two",
 }
+# YouTube confirms resumable uploads in multiples of 256 KiB (except the final chunk).
+RESUMABLE_BLOCK = 256 * 1024
+
 FAULTS = {
     "transient_once": "Temporary 503 on the first chunk (retried automatically)",
     "network_drop": "Connection drops mid-upload (resumed from the confirmed offset)",
@@ -183,12 +186,18 @@ class SimulatedYouTube:
                 db.commit()
                 raise ProviderError("transient", "http_503", "YouTube had a temporary server error.",
                                     http_status=503, retry_after=1)
-            row.hash_state = hashlib.sha256((row.hash_state + hashlib.sha256(data).hexdigest()).encode()).hexdigest()
+            if row.fault == "network_drop" and not row.fault_fired:
+                # The connection drops part-way through this request (final or not). Like YouTube, only whole
+                # 256 KiB blocks that arrived before the drop are kept; the client must ask for the confirmed range
+                # and resume from there. For a small file that is offset 0.
+                row.fault_fired = True
+                interrupt = True
+                data = data[: (len(data) // 2) // RESUMABLE_BLOCK * RESUMABLE_BLOCK]
+            if data:
+                chunk_hash = hashlib.sha256(data).hexdigest()
+                row.hash_state = hashlib.sha256((row.hash_state + chunk_hash).encode()).hexdigest()
             row.received += len(data)
             final = row.received >= row.total
-            if row.fault == "network_drop" and not row.fault_fired and not final:
-                row.fault_fired = True
-                interrupt = True  # bytes were accepted, but the response never arrives
             vid = None
             if final:
                 vid = self._finish(db, row)

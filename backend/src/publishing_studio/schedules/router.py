@@ -199,7 +199,6 @@ def list_schedules(
         .join(MediaAsset, MediaAsset.id == Schedule.video_id)
         .where(Schedule.user_id == principal.id, Schedule.deleted_at.is_(None))
         .order_by(Schedule.scheduled_at_utc.asc())
-        .limit(limit)
     )
     if project_id:
         stmt = stmt.where(Schedule.project_id == project_id)
@@ -210,8 +209,11 @@ def list_schedules(
     items = []
     for sched, job, pname, ctitle, video in db.execute(stmt).all():
         data = serialize(ctx, sched, job, project_name=pname, channel_title=ctitle, video=video)
+        # The status group is derived (display mapping), so filter before applying the limit.
         if group == "all" or data["status_group"] == group:
             items.append(data)
+            if len(items) >= limit:
+                break
     return {"items": items, "mode": ctx.mode, "server_time": ctx.clock.now()}
 
 

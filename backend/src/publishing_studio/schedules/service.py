@@ -643,10 +643,10 @@ def disconnect_impact(db: Session, user_id: uuid.UUID, connection_id: uuid.UUID)
     def item(s: Schedule) -> dict[str, Any]:
         return {"id": str(s.id), "title": s.title, "state": s.state, "label": S.display(s).label,
                 "scheduled_at_utc": s.scheduled_at_utc.isoformat(), "has_remote_video": bool(s.provider_video_id)}
+    in_flight = (S.UPLOADING, S.PROCESSING, S.READY_REMOTE, S.CANCEL_REQUESTED)
     return {
-        "local_only": [item(s) for s in rows if s.provider_video_id is None and s.state not in (S.UPLOADING,)],
-        "in_flight": [item(s) for s in rows if s.state in (S.UPLOADING, S.PROCESSING, S.READY_REMOTE,
-                                                           S.CANCEL_REQUESTED)],
+        "local_only": [item(s) for s in rows if s.provider_video_id is None and s.state not in in_flight],
+        "in_flight": [item(s) for s in rows if s.state in in_flight],
         "armed": [item(s) for s in rows if s.state == S.ARMED or s.observed_publish_at is not None],
         "remote_private": [item(s) for s in rows if s.provider_video_id and s.state not in
                            (S.ARMED, S.UPLOADING, S.PROCESSING, S.READY_REMOTE, S.CANCEL_REQUESTED)

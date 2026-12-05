@@ -174,7 +174,7 @@ def csrf(request: Request, response: Response, db: Session = Depends(get_db), ct
 def register(body: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db),
              ctx: AppContext = Depends(get_ctx)):
     check_csrf(request, ctx)
-    limiter(ctx).hit(f"register:{client_ip(request)}", 8, 3600)
+    limiter(ctx).hit(f"register:{client_ip(request)}", ctx.settings.register_per_hour, 3600)
     email = normalize_email(body.email)
     if email in body.password.lower():
         raise Invalid("Some fields need attention.", field_errors={"password": "Do not include your email"})

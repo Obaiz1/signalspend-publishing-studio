@@ -75,9 +75,23 @@ def create_app(ctx: AppContext | None = None) -> FastAPI:
             "late_grace_minutes": s.late_grace_minutes,
             "demo_faults": _faults() if s.is_demo and s.demo_fault_injection else {},
             "real_uploads_enabled": s.allow_real_uploads,
+            "categories": _categories(),
+            "angles": _angles(),
         }
 
     return app
+
+
+def _categories() -> dict[str, str]:
+    from .schedules.service import CATEGORIES
+
+    return CATEGORIES
+
+
+def _angles() -> list[str]:
+    from .media.service import ANGLES
+
+    return list(ANGLES)
 
 
 def _faults() -> dict[str, str]:
